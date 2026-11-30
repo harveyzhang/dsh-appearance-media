@@ -485,6 +485,7 @@ function makeContext() {
     get(name) { return services.get(name) },
     inject(names, callback) { return callback(ctx) },
     provide() {},
+    connection: { requestRejection: () => undefined },
     logger: { info() {}, warn() {}, error() {} },
   }
   return { ctx, routes, listeners, disposers }
@@ -852,6 +853,55 @@ async function runChecks({ label, remux, mount, tail, fast }) {
     say('the damaged clip is left byte-identical',
       readFileSync(brokenFile).equals(brokenBytes),
       String(readFileSync(brokenFile).length) + ' bytes')
+
+    /* ── edge cases: 64-bit leading box & trailing stco marker ────────── */
+
+    {
+      // 64-bit `free` box (size=1, largeSize=24) followed by `moov`
+      const box64Dir = join(stage, 'box64')
+      mkdirSync(box64Dir, { recursive: true })
+      const box64File = join(box64Dir, 'wide64.mp4')
+      const freeBox = Buffer.alloc(24)
+      freeBox.writeUInt32BE(1, 0)
+      freeBox.write('free', 4, 'latin1')
+      freeBox.writeBigUInt64BE(24n, 8)
+      const moovHead = Buffer.alloc(8)
+      moovHead.writeUInt32BE(8, 0)
+      moovHead.write('moov', 4, 'latin1')
+      writeFileSync(box64File, Buffer.concat([freeBox, moovHead]))
+      const lead64 = await remux.leadingBox(box64File)
+      say('leadingBox handles 64-bit size===1 boxes before moov',
+        lead64 === true, String(lead64))
+
+      // Trailing `stco` marker at `moov.length - 10` (only 10 bytes remain, not 12)
+      const stcoDir = join(stage, 'stco-edge')
+      mkdirSync(stcoDir, { recursive: true })
+      const stcoFile = join(stcoDir, 'edge.mp4')
+      const orig = Buffer.from(tailBytes)
+      const top = parseBoxes(orig)
+      const moovBox = top.find((b) => b.type === 'moov')
+      // Replace the last 14 bytes of moov (inside free/udta padding or trailing bytes)
+      // or construct a minimal valid ftyp + mdat + moov with a trailing `stco` decoy!
+      const ftyp = Buffer.alloc(16); ftyp.writeUInt32BE(16, 0); ftyp.write('ftyp', 4, 'latin1'); ftyp.write('isom', 8, 'latin1')
+      const mdat = Buffer.alloc(16); mdat.writeUInt32BE(16, 0); mdat.write('mdat', 4, 'latin1')
+      const realStco = Buffer.alloc(20)
+      realStco.writeUInt32BE(20, 0); realStco.write('stco', 4, 'latin1')
+      realStco.writeUInt32BE(0, 8); realStco.writeUInt32BE(1, 12); realStco.writeUInt32BE(8, 16)
+      const decoy = Buffer.alloc(14)
+      decoy.writeUInt32BE(14, 0); decoy.write('stco', 4, 'latin1')
+      const moovBuf = Buffer.alloc(8 + realStco.length + decoy.length)
+      moovBuf.writeUInt32BE(moovBuf.length, 0); moovBuf.write('moov', 4, 'latin1')
+      realStco.copy(moovBuf, 8); decoy.copy(moovBuf, 8 + realStco.length)
+      writeFileSync(stcoFile, Buffer.concat([ftyp, mdat, moovBuf]))
+      let stcoErr = ''
+      try {
+        remux.remux(stcoFile, stcoDir, false)
+      } catch (err) {
+        stcoErr = String(err?.message ?? err)
+      }
+      say('remux ignores trailing stco decoy with <12 bytes left without throwing RangeError',
+        stcoErr === '' && moovBox !== undefined, stcoErr || 'ok')
+    }
 
     /* ── the route ─────────────────────────────────────────────────────── */
 

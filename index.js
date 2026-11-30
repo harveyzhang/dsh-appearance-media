@@ -79,7 +79,7 @@ import { buildMediaRoutes } from './lib/routes/media.js'
 import { buildSlotsRoutes } from './lib/routes/slots.js'
 import { buildUploadRoutes } from './lib/routes/upload.js'
 import { MAX_OPTIMIZE_BYTES, optimizeInPlace } from './lib/remux.js'
-import { ledgerRevision, updateLedger } from './lib/store.js'
+import { ledgerRevision, enqueue, updateLedgerUnlocked } from './lib/store.js'
 
 /** Package name the loader mounts this row as. */
 export const name = 'dsh-appearance-media'
@@ -678,112 +678,90 @@ function buildOptimizeRoute({ readDataDir } = {}) {
           return
         }
 
-        // 3. The material, through the CATALOG's own resolver — the same
-        // function the catalog route and the slot route use, so "the catalog
-        // lists it" and "the optimize route accepts it" are one question.
-        const entry = resolveById(dataDir, mediaId)
-        if (entry === null) {
-          sendJson(res, 404, { ok: false, error: '素材库里没有这条素材。' })
-          return
-        }
-        if (entry.ext !== '.mp4') {
-          sendJson(res, 400, { ok: false, error: '只有 mp4 能优化，' + entry.name + ' 不是 mp4。' })
-          return
-        }
+        // 3–8 serialized inside the directory queue so optimize cannot race
+        // with DELETE /media/<id> and resurrect a deleted clip.
+        const outcome = await enqueue(dataDir, async () => {
+          const entry = resolveById(dataDir, mediaId)
+          if (entry === null) {
+            return { status: 404, body: { ok: false, error: '素材库里没有这条素材。' } }
+          }
+          if (entry.ext !== '.mp4') {
+            return { status: 400, body: { ok: false, error: '只有 mp4 能优化，' + entry.name + ' 不是 mp4。' } }
+          }
 
-        // 4. ★ AND THE FILE MUST BE INSIDE THE MEDIA DIRECTORY. `resolveById`
-        // checks that already; this checks it again, because this is the one
-        // place where a wrong answer would rewrite a file outside the library.
-        const dir = mediaDir(dataDir)
-        if (!entry.sourcePath.startsWith(dir + path.sep)) {
-          sendJson(res, 400, { ok: false, error: '这条素材不在素材库里。' })
-          return
-        }
+          const dir = mediaDir(dataDir)
+          if (!entry.sourcePath.startsWith(dir + path.sep)) {
+            return { status: 400, body: { ok: false, error: '这条素材不在素材库里。' } }
+          }
 
-        // 5. The rewrite.
-        //
-        // The staging directory lives INSIDE the media directory, so the
-        // rename that swaps the rewritten clip in is a rename on the same
-        // filesystem — which is what makes it atomic.
-        const before = statSync(entry.sourcePath)
-        const scratchDir = path.join(dir, `.optimize-${String(process.pid)}-${String(Date.now())}`)
-        let result = null
-        try {
-          result = await optimizeInPlace({
-            file: entry.sourcePath,
-            scratchDir,
-            maxBytes: MAX_OPTIMIZE_BYTES,
-          })
-        } catch (error) {
-          const code = typeof error?.code === 'string' ? error.code : 'E_FAILED'
-          const status = code === 'E_TOO_BIG' ? 413 : (code === 'E_UNSUPPORTED' ? 400 : 500)
-          sendJson(res, status, { ok: false, code, error: describeOptimizeFailure(code, error) })
-          return
-        }
+          const before = statSync(entry.sourcePath)
+          const scratchDir = path.join(dir, `.optimize-${String(process.pid)}-${String(Date.now())}`)
+          let result = null
+          try {
+            result = await optimizeInPlace({
+              file: entry.sourcePath,
+              scratchDir,
+              maxBytes: MAX_OPTIMIZE_BYTES,
+            })
+          } catch (error) {
+            const code = typeof error?.code === 'string' ? error.code : 'E_FAILED'
+            const status = code === 'E_TOO_BIG' ? 413 : (code === 'E_UNSUPPORTED' ? 400 : 500)
+            return { status, body: { ok: false, code, error: describeOptimizeFailure(code, error) } }
+          }
 
-        // 6. Already faststart: nothing was written, and the answer says so.
-        if (result.status === 'already') {
-          const current = resolveById(dataDir, mediaId)
-          sendJson(res, 200, {
-            ok: true,
-            status: 'already',
-            message: '已经是 faststart 了，不用优化。',
-            entry: current === null ? null : publicEntry(current),
-          })
-          return
-        }
-
-        // 7. ★ THE FILE'S OWN TIMESTAMP IS PUT BACK.
-        //
-        // A hand-placed file's id is `fs-<slug>-<mtime>`: a rewritten file
-        // with a new mtime gets a NEW id, and every slot that points at the
-        // old one stops playing it. The optimization moves WHERE the index
-        // sits, not WHAT the clip is, so the timestamp stays where it was.
-        //
-        // The seconds are passed as numbers so the sub-millisecond part
-        // survives: the id is built from `Math.round(mtimeMs)`, and a rounded
-        // timestamp would move the id by one.
-        try {
-          utimesSync(entry.sourcePath, before.atimeMs / 1000, before.mtimeMs / 1000)
-        } catch (error) {
-          // A timestamp that could not be restored is not a failed rewrite.
-          console.warn('[dsh-appearance-media] 优化后没能还原文件时间戳：' + String(error))
-        }
-
-        // 8. The ledger follows: the bytes changed, so the size and the hash
-        // it records must change with them. Otherwise the catalog keeps
-        // answering with the hash of the bytes that are no longer there.
-        const sizeAfter = statSync(entry.sourcePath).size
-        try {
-          const digest = hashFile(entry.sourcePath)
-          await updateLedger(dataDir, (entries) => {
-            const known = entries[mediaId] ?? {}
-            entries[mediaId] = {
-              ...known,
-              name: typeof known.name === 'string' && known.name !== '' ? known.name : entry.name,
-              kind: entry.kind,
-              ext: entry.ext,
-              bytes: sizeAfter,
-              contentHash: digest,
-              source: known.source === 'upload' ? 'upload' : 'library',
-              sourcePath: entry.sourcePath,
-              addedAt: Number.isFinite(known.addedAt) ? known.addedAt : Math.round(before.mtimeMs),
+          if (result.status === 'already') {
+            const current = resolveById(dataDir, mediaId)
+            return {
+              status: 200,
+              body: {
+                ok: true,
+                status: 'already',
+                message: '已经是 faststart 了，不用优化。',
+                entry: current === null ? null : publicEntry(current),
+              },
             }
-          })
-        } catch (error) {
-          // The rewrite itself succeeded; a ledger that could not be written
-          // is reported in the log, not turned into a failed optimization.
-          console.warn('[dsh-appearance-media] 优化后没能更新账本：' + String(error))
-        }
+          }
 
-        const current = resolveById(dataDir, mediaId)
-        sendJson(res, 200, {
-          ok: true,
-          status: 'done',
-          message: '已把 moov 挪到前面：浏览器不用下完整个文件就能出第一帧。',
-          bytes: sizeAfter,
-          entry: current === null ? null : publicEntry(current),
+          try {
+            utimesSync(entry.sourcePath, before.atimeMs / 1000, before.mtimeMs / 1000)
+          } catch (error) {
+            console.warn('[dsh-appearance-media] 优化后没能还原文件时间戳：' + String(error))
+          }
+
+          const sizeAfter = statSync(entry.sourcePath).size
+          try {
+            const digest = hashFile(entry.sourcePath)
+            await updateLedgerUnlocked(dataDir, (entries) => {
+              const known = entries[mediaId] ?? {}
+              entries[mediaId] = {
+                ...known,
+                name: typeof known.name === 'string' && known.name !== '' ? known.name : entry.name,
+                kind: entry.kind,
+                ext: entry.ext,
+                bytes: sizeAfter,
+                contentHash: digest,
+                source: known.source === 'upload' ? 'upload' : 'library',
+                sourcePath: entry.sourcePath,
+                addedAt: Number.isFinite(known.addedAt) ? known.addedAt : Math.round(before.mtimeMs),
+              }
+            })
+          } catch (error) {
+            console.warn('[dsh-appearance-media] 优化后没能更新账本：' + String(error))
+          }
+
+          const current = resolveById(dataDir, mediaId)
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              status: 'done',
+              message: '已把 moov 挪到前面：浏览器不用下完整个文件就能出第一帧。',
+              bytes: sizeAfter,
+              entry: current === null ? null : publicEntry(current),
+            },
+          }
         })
+        sendJson(res, outcome.status, outcome.body)
       } catch (error) {
         if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'internal' })
         else res.end()
@@ -819,7 +797,12 @@ function buildOptimizeRoute({ readDataDir } = {}) {
  */
 export function guardHandler(handler, connection) {
   return function guarded(req, res) {
-    const rejection = connection?.requestRejection?.(req)
+    if (typeof connection?.requestRejection !== 'function') {
+      res.writeHead(403)
+      res.end('forbidden')
+      return
+    }
+    const rejection = connection.requestRejection(req)
     if (rejection !== undefined) {
       res.writeHead(rejection)
       res.end(rejection === 401 ? 'unauthorized' : 'forbidden')

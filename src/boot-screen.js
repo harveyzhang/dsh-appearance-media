@@ -254,6 +254,12 @@
   /** Whether the pointer listener is bound. */
   var pointerBound = false
 
+  /** Whether the visibility listener is bound. */
+  var visibilityBound = false
+
+  /** Whether the clip was paused because the page went hidden. */
+  var pausedForHidden = false
+
   /** Whether this surface's host is registered with the arbitration point. */
   var hostRegistered = false
 
@@ -386,6 +392,8 @@
       '.dsham-boot-title{font-size:12px;letter-spacing:.34em;font-weight:600;color:#9fc4e6;',
       'text-transform:uppercase;opacity:.92;}',
       '.dsham-boot-caption{font-size:12px;color:#8fb3d4;letter-spacing:.12em;opacity:0;',
+      'background:rgba(12,12,16,.58);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);',
+      'padding:6px 14px;border-radius:999px;display:inline-block;',
       'transition:opacity .5s ease;}',
     ].join('\n')
   }
@@ -419,11 +427,16 @@
     var doc = globalThis.document
     if (doc === undefined || doc === null) return false
     var body = doc.body
-    if (body === undefined || body === null) return false
-    if (typeof body.getAttribute !== 'function') return false
-    var value = body.getAttribute('data-we-wallpaper')
-    if (value === undefined || value === null) return false
-    return String(value) !== ''
+    if (body !== undefined && body !== null && typeof body.getAttribute === 'function') {
+      var bodyValue = body.getAttribute('data-we-wallpaper')
+      if (bodyValue !== undefined && bodyValue !== null && String(bodyValue) !== '') return true
+    }
+    var root = doc.documentElement
+    if (root !== undefined && root !== null && typeof root.getAttribute === 'function') {
+      var rootValue = root.getAttribute('data-dsvs-background')
+      if (rootValue !== undefined && rootValue !== null && String(rootValue) !== '') return true
+    }
+    return false
   }
 
   /**
@@ -1384,6 +1397,14 @@
         }
         pointerBound = false
       }
+      if (visibilityBound === true) {
+        var doc2 = globalThis.document
+        if (doc2 !== undefined && doc2 !== null && typeof doc2.removeEventListener === 'function') {
+          doc2.removeEventListener('visibilitychange', onVisibilityChange)
+        }
+        visibilityBound = false
+      }
+      pausedForHidden = false
       unbindMedia()
       // ③ the observer.
       if (observer !== null) {
@@ -1410,6 +1431,14 @@
       if (holdTimer !== null) {
         globalThis.clearTimeout(holdTimer)
         holdTimer = null
+      }
+      if (handoverTimer !== null) {
+        globalThis.clearTimeout(handoverTimer)
+        handoverTimer = null
+      }
+      if (kernelFailTimer !== null) {
+        globalThis.clearTimeout(kernelFailTimer)
+        kernelFailTimer = null
       }
       if (kernelPollTimer !== null) {
         globalThis.clearTimeout(kernelPollTimer)
@@ -1510,6 +1539,9 @@
     })
     try {
       observer.observe(body, { attributes: true })
+      if (doc.documentElement !== undefined && doc.documentElement !== null) {
+        observer.observe(doc.documentElement, { attributes: true })
+      }
     } catch (error) {
       observer = null
     }
@@ -1552,7 +1584,16 @@
     if (releasing === true) return
     releasing = true
     try {
-      releaseMedia()
+      var controller = arbitrationPoint()
+      if (controller !== null && typeof controller.displace === 'function') {
+        try {
+          controller.displace(SLOT)
+        } catch (error) {
+          releaseMedia()
+        }
+      } else {
+        releaseMedia()
+      }
       flushDeferredRemovals()
       removeElement(layerElement)
       removeElement(styleElement)
@@ -1566,6 +1607,28 @@
       releasing = false
     }
     reportFacts()
+  }
+
+  function onVisibilityChange() {
+    var doc = globalThis.document
+    if (doc === undefined || doc === null) return
+    var controller = arbitrationPoint()
+    if (doc.hidden === true) {
+      if (clipState === 'playing' && released !== true && controller !== null && typeof controller.pause === 'function') {
+        try {
+          controller.pause(SLOT)
+          pausedForHidden = true
+        } catch (error) { /* best effort */ }
+      }
+      return
+    }
+    if (pausedForHidden === true && clipState === 'playing' && released !== true
+      && controller !== null && typeof controller.resume === 'function') {
+      pausedForHidden = false
+      try {
+        controller.resume(SLOT)
+      } catch (error) { /* best effort */ }
+    }
   }
 
   /**
@@ -1595,9 +1658,18 @@
       doc.addEventListener('keydown', onKeyDown)
       keyBound = true
     }
+    if (visibilityBound !== true && doc !== undefined && doc !== null
+      && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('visibilitychange', onVisibilityChange)
+      visibilityBound = true
+    }
     ensureObserver()
     if (pollTimer === null && typeof globalThis.setInterval === 'function') {
-      pollTimer = globalThis.setInterval(function () { refresh() }, POLL_MS)
+      pollTimer = globalThis.setInterval(function () {
+        var d = globalThis.document
+        if (d !== undefined && d !== null && d.hidden === true) return
+        refresh()
+      }, POLL_MS)
     }
     return true
   }
@@ -1691,6 +1763,7 @@
       warnOnce('没有仲裁点，片头表面不注册。')
       return 'no-arbitration-point'
     }
+    unbindMedia()
     // ★ THE ARBITRATION POINT IS THE ONLY PATH TO THE MEDIA — and it asks
     // this surface for its host first, so the overlay is there and the element
     // lands inside the stage. There is no second way to play anything.

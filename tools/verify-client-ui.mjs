@@ -860,12 +860,14 @@ async function runChecks(clientPath) {
 
   /* ---- the pool picker --------------------------------------------------- */
 
-  const poolRow = findByAttr(tree, 'data-pool-open')
+  app.state.config.options.boot.source = 'pool'
+  const poolModeTree = app.render('page')
+  const poolRow = findByAttr(poolModeTree, 'data-pool-open')
   record('#17 the card carries a 「片头素材池」 row',
     poolRow !== null && textOf(poolRow).includes('片头素材池'),
     poolRow === null ? 'no row' : textOf(poolRow).trim())
 
-  const poolCount = findByAttr(tree, 'data-pool-count')
+  const poolCount = findByAttr(poolModeTree, 'data-pool-count')
   const poolText = poolCount === null ? '' : textOf(poolCount)
   record('#18 the pool row reads "N 段，已选 M"',
     poolText.includes('3 段，已选 0') && poolText.includes('›'),
@@ -988,6 +990,8 @@ async function runChecks(clientPath) {
     emptyWrites.length === 1
     && JSON.stringify(emptyWrites[0].body) === JSON.stringify({ options: { boot: { pool: [] } } }),
     JSON.stringify(emptyWrites))
+
+  app.state.config.options.boot.source = 'media'
 
   /* ---- the ordinary options still write the ordinary way ---------------- */
 
@@ -1436,7 +1440,7 @@ async function runChecks(clientPath) {
     return node.type === 'input' && node.props && node.props.type === 'range'
   })
   record('#60 the slider is drawn by the card — there is no native range input',
-    sliders.length === 3 && nativeRanges.length === 0
+    sliders.length === 2 && nativeRanges.length === 0
       && sliders.every(function (node) {
         return node.props.role === 'slider' && node.props.tabIndex === 0
           && typeof node.props['aria-valuenow'] === 'number'
@@ -1602,6 +1606,183 @@ async function runChecks(clientPath) {
       && alreadyText.indexOf('已经是 faststart 了，不用优化。') !== -1,
     alreadyText)
 
+  /* ══════════════════════════════════════════════════════════════════════
+     ③ VISUAL POLISH, CONTEXT RULES, CLEAR SLOT & CONFIG FIELD SYNC
+     ══════════════════════════════════════════════════════════════════════ */
+
+  // #70 scrollable picker sheet + sticky footer + previewId reset on close
+  const pickerSheet = findByAttr(alreadyAfter, 'role', 'dialog')
+  const scrollableList = pickerSheet === null
+    ? null
+    : findAll(pickerSheet, function (node) {
+      return node.props && node.props.style && node.props.style.overflowY === 'auto'
+    })[0] || null
+  const applyButton = pickerSheet === null ? null : findByAttr(pickerSheet, 'data-media-apply')
+  const sheetFooter = pickerSheet === null
+    ? null
+    : findAll(pickerSheet, function (node) {
+      return node.props && node.props.style && node.props.style.flex === 'none'
+        && typeof node.props.style.borderTop === 'string'
+        && findByAttr(node, 'data-media-apply') !== null
+    })[0] || null
+  clickIfPresent(findByAttr(alreadyAfter, 'data-media-preview', 'a.mp4'))
+  const previewOpenTree = app.render('page')
+  const hasPreviewBeforeClose = findAll(previewOpenTree, function (n) { return n.type === 'video' }).length > 0
+  clickIfPresent(findByAttr(previewOpenTree, 'data-media-cancel'))
+  const afterCloseTree = app.render('page')
+  clickIfPresent(findByAttr(afterCloseTree, 'data-media-row', 'background'))
+  await app.settle()
+  const reopenedTree = app.render('page')
+  const hasPreviewAfterReopen = findAll(reopenedTree, function (n) { return n.type === 'video' }).length > 0
+  record('#70 picker sheet scrolls cleanly with sticky footer and resets preview on close',
+    pickerSheet !== null && pickerSheet.props.style.overflow === 'hidden'
+      && pickerSheet.props.style.display === 'flex'
+      && scrollableList !== null && sheetFooter !== null && applyButton !== null
+      && hasPreviewBeforeClose === true && hasPreviewAfterReopen === false,
+    'before=' + hasPreviewBeforeClose + ' after=' + hasPreviewAfterReopen)
+
+  // #71 DeleteConfirmDialog uses danger style while row delete button is subdued
+  const rowDeleteBtn = findByAttr(reopenedTree, 'data-media-delete', 'a.mp4')
+  const rowDeleteColor = rowDeleteBtn && rowDeleteBtn.props && rowDeleteBtn.props.style
+    ? String(rowDeleteBtn.props.style.color || '')
+    : ''
+  clickIfPresent(rowDeleteBtn)
+  const delConfirmTree = app.render('page')
+  const delOkBtn = findByAttr(delConfirmTree, 'data-media-delete-ok')
+  const delOkStyle = delOkBtn && delOkBtn.props ? delOkBtn.props.style || {} : {}
+  clickIfPresent(findByAttr(delConfirmTree, 'data-media-delete-cancel'))
+  clickIfPresent(findByAttr(app.render('page'), 'data-media-cancel'))
+  record('#71 delete confirmation uses danger accent and row delete button is subdued',
+    rowDeleteColor.includes('label-secondary') && !rowDeleteColor.includes('warn')
+      && String(delOkStyle.backgroundColor || '').includes('state-error-primary')
+      && String(delOkStyle.color || '').includes('label-on-color'),
+    'rowColor=' + rowDeleteColor + ' okBg=' + String(delOkStyle.backgroundColor || ''))
+
+  // #72 slider rail inset, centered thumb, focus halo on thumb, onPointerCancel
+  const uiFresh = app.render('page')
+  const sTrack = findByAttr(uiFresh, 'data-slider', '面板不透明度（越小越透）')
+  const sRail = findByAttr(uiFresh, 'data-slider-rail')
+  const sThumb = findByAttr(uiFresh, 'data-slider-thumb')
+  if (sTrack && typeof sTrack.props.onFocus === 'function') sTrack.props.onFocus()
+  const sFocusedTree = app.render('page')
+  const sFocusedTrack = findByAttr(sFocusedTree, 'data-slider', '面板不透明度（越小越透）')
+  const sFocusedThumb = findByAttr(sFocusedTree, 'data-slider-thumb')
+  if (sFocusedTrack && typeof sFocusedTrack.props.onBlur === 'function') sFocusedTrack.props.onBlur()
+  record('#72 slider rail is inset, thumb is centered, focus halo sits on thumb, and pointerCancel is handled',
+    sRail !== null && sRail.props.style.left === '7px' && sRail.props.style.right === '7px'
+      && sThumb !== null && sThumb.props.style.transform === 'translateX(-50%)'
+      && sTrack !== null && typeof sTrack.props.onPointerCancel === 'function'
+      && sFocusedTrack !== null && sFocusedTrack.props.style.boxShadow === undefined
+      && sFocusedThumb !== null && String(sFocusedThumb.props.style.boxShadow || '').includes('3px'),
+    'left=' + (sRail && sRail.props.style.left) + ' thumbTransform=' + (sThumb && sThumb.props.style.transform))
+
+  // #73 capsule switch + unified chevron orientation
+  const swInput = findByAttr(uiFresh, 'data-switch', '启用背景')
+  const swTrack = findByAttr(uiFresh, 'data-switch-track', '启用背景')
+  const cardChevOpen = findByAttr(uiFresh, 'data-card-chevron')
+  clickIfPresent(findByAttr(uiFresh, 'data-card-head'))
+  const cardCollapsedTree = app.render('page')
+  const cardChevClosed = findByAttr(cardCollapsedTree, 'data-card-chevron')
+  clickIfPresent(findByAttr(cardCollapsedTree, 'data-card-head'))
+  record('#73 SwitchControl renders capsule track and card chevron rotates -45deg/45deg',
+    swInput !== null && swInput.props.style.opacity === 0
+      && swTrack !== null && swTrack.props.style.borderRadius === '999px'
+      && swTrack.props.style.width === '36px'
+      && cardChevOpen !== null && cardChevOpen.props.style.transform === 'rotate(45deg)'
+      && cardChevClosed !== null && cardChevClosed.props.style.transform === 'rotate(-45deg)',
+    'open=' + (cardChevOpen && cardChevOpen.props.style.transform)
+      + ' closed=' + (cardChevClosed && cardChevClosed.props.style.transform))
+
+  // #74 overview pill opens group + screensaver volume gated by muted + boot pool/media toggle
+  const restoredTree = app.render('page')
+  const preScrToggle = findByAttr(restoredTree, 'data-group-toggle', 'screensaver')
+  if (preScrToggle && preScrToggle.props['aria-expanded'] === true) {
+    clickIfPresent(preScrToggle)
+  }
+  const scrClosedTree = app.render('page')
+  clickIfPresent(findByAttr(scrClosedTree, 'data-overview', 'screensaver'))
+  const scrOpenTree = app.render('page')
+  const scrGroup = findByAttr(scrOpenTree, 'data-surface', 'screensaver')
+  const scrExpanded = scrGroup !== null && scrGroup.props['data-open'] === '1'
+  const scrVolHiddenInit = scrGroup !== null && findByAttr(scrGroup, 'data-option', 'volume') === null
+  const scrMutedSwitch = scrGroup === null ? null : findByAttr(scrGroup, 'data-switch', '静音')
+  let scrVolVisible = false
+  if (scrMutedSwitch !== null) {
+    tick(scrMutedSwitch, false)
+    await app.settle()
+    const scrUnmutedTree = app.render('page')
+    const scrGroupUnmuted = findByAttr(scrUnmutedTree, 'data-surface', 'screensaver')
+    scrVolVisible = scrGroupUnmuted !== null && findByAttr(scrGroupUnmuted, 'data-option', 'volume') !== null
+    const restoreMute = scrGroupUnmuted === null ? null : findByAttr(scrGroupUnmuted, 'data-switch', '静音')
+    if (restoreMute !== null) {
+      tick(restoreMute, true)
+      await app.settle()
+    }
+  }
+  clickIfPresent(findByAttr(app.render('page'), 'data-choice', '素材来源=pool'))
+  await app.settle()
+  const poolSwitchedTree = app.render('page')
+  const poolShown = findByAttr(poolSwitchedTree, 'data-pool-open') !== null
+  const bootMediaRowHidden = findByAttr(poolSwitchedTree, 'data-media-row', 'boot') === null
+  clickIfPresent(findByAttr(poolSwitchedTree, 'data-choice', '素材来源=media'))
+  await app.settle()
+  record('#74 overview pill opens its group and dependent controls hide when inactive',
+    scrExpanded === true && scrVolHiddenInit === true && scrVolVisible === true
+      && poolShown === true && bootMediaRowHidden === true,
+    'expanded=' + scrExpanded + ' volInitHide=' + scrVolHiddenInit + ' volVis=' + scrVolVisible + ' pool=' + poolShown)
+
+  // #75 clear-slot radio + inline upload button in MediaPickerDialog
+  clickIfPresent(findByAttr(app.render('page'), 'data-media-row', 'background'))
+  await app.settle()
+  const clearPickerTree = app.render('page')
+  const clearRadio = findByAttr(clearPickerTree, 'data-media-clear', 'true')
+  const inlineUpload = findByAttr(clearPickerTree, 'data-media-picker-upload', 'true')
+  const writesBeforeClear = app.state.writes.length
+  if (clearRadio && clearRadio.props && typeof clearRadio.props.onChange === 'function') {
+    clearRadio.props.onChange({ target: { checked: true } })
+  }
+  const clearReadyTree = app.render('page')
+  clickIfPresent(findByAttr(clearReadyTree, 'data-media-apply'))
+  await app.settle()
+  const clearWrites = app.state.writes.slice(writesBeforeClear)
+  record('#75 picker offers clear-slot radio (writes mediaId: null) and inline upload',
+    clearRadio !== null && inlineUpload !== null
+      && clearWrites.length === 1
+      && clearWrites[0].body.slot === 'background'
+      && clearWrites[0].body.mediaId === null,
+    JSON.stringify(clearWrites))
+
+  // #76 BundleConfigPanel ConfigField renders as component and syncs external changes
+  const bundleCfg = app.registered.filter(function (r) { return r.slot === 'plugins.bundle.config' })[0]
+  let formVal = '/tmp/first'
+  const formListeners = []
+  const fakeForm = {
+    getSnapshot: function () { return { value: { dataDir: formVal } } },
+    subscribe: function (fn) { formListeners.push(fn); return function () {} },
+    set: function () { return Promise.resolve(true) },
+  }
+  if (bundleCfg !== undefined) {
+    deepRender({ type: bundleCfg.component, props: { form: fakeForm } }, app.React, app.host)
+    deepRender({ type: bundleCfg.component, props: { form: fakeForm } }, app.React, app.host)
+  }
+  const cfgTree1 = bundleCfg === undefined
+    ? null
+    : deepRender({ type: bundleCfg.component, props: { form: fakeForm } }, app.React, app.host)
+  const cfgField1 = cfgTree1 === null ? null : findByAttr(cfgTree1, 'data-field', 'dataDir')
+  formVal = '/tmp/second'
+  for (const listener of formListeners) listener()
+  if (bundleCfg !== undefined) {
+    deepRender({ type: bundleCfg.component, props: { form: fakeForm } }, app.React, app.host)
+  }
+  const cfgTree2 = bundleCfg === undefined
+    ? null
+    : deepRender({ type: bundleCfg.component, props: { form: fakeForm } }, app.React, app.host)
+  const cfgField2 = cfgTree2 === null ? null : findByAttr(cfgTree2, 'data-field', 'dataDir')
+  record('#76 ConfigField syncs external form value updates when not dirty',
+    cfgField1 !== null && cfgField1.props.value === '/tmp/first'
+      && cfgField2 !== null && cfgField2.props.value === '/tmp/second',
+    'v1=' + (cfgField1 && cfgField1.props.value) + ' v2=' + (cfgField2 && cfgField2.props.value))
+
   return checks
 }
 
@@ -1720,7 +1901,7 @@ const CONTROLS = [
   },
   {
     label: 'the version and the library count go back to a card of their own',
-    from: "        h('span', { style: S.cardMeta, 'data-card-meta': 'true' },\n          busy ? '写入中…' : ('版本 ' + PLUGIN_VERSION + ' · 素材 ' + String(entries.length) + ' 条')),",
+    from: "        h('span', { style: S.cardMeta, 'data-card-meta': 'true' },\n          busy ? '写入中…' : (error !== '' ? '读取失败' : ('版本 ' + PLUGIN_VERSION + ' · 素材 ' + String(entries.length) + ' 条'))),",
     to: '        null,',
   },
   {
@@ -1795,7 +1976,7 @@ const CONTROLS = [
   },
   {
     label: 'the big value disappears',
-    from: "  const big = numeric && chosen !== undefined ? String(chosen[1]) : null",
+    from: "  const big = bigText !== null && /\\d/.test(bigText) ? bigText : null",
     to: '  const big = null',
   },
 
@@ -1803,8 +1984,8 @@ const CONTROLS = [
 
   {
     label: 'the material summary row is gone',
-    from: '        MediaSummaryRow({',
-    to: '        null && MediaSummaryRow({',
+    from: "        surface.key === 'boot' && optionValue(config, 'boot', 'source') === 'pool'\n          ? null\n          : MediaSummaryRow({",
+    to: '        true\n          ? null\n          : MediaSummaryRow({',
   },
   {
     label: 'the summary row loses its chevron',
@@ -1910,6 +2091,41 @@ const CONTROLS = [
     label: '「已经是 faststart 了」 is never shown',
     from: "          state: body.status === 'already' ? 'already' : 'done',",
     to: "          state: 'done',",
+  },
+  {
+    label: 'closing the picker leaves the inline preview alive',
+    from: "  const closeMedia = function () {\n    setMediaOpen(false)\n    setMediaDraft(null)\n    setPreviewId(null)",
+    to: "  const closeMedia = function () {\n    setMediaOpen(false)\n    setMediaDraft(null)",
+  },
+  {
+    label: 'delete confirmation drops its danger accent',
+    from: '          style: { ...S.button, ...S.buttonDanger },',
+    to: '          style: { ...S.button, ...S.buttonPrimary },',
+  },
+  {
+    label: 'the slider thumb loses its centered offset',
+    from: "    transform: 'translateX(-50%)',",
+    to: "    transform: 'none',",
+  },
+  {
+    label: 'the switch loses its capsule track',
+    from: "      'data-switch-track': props.label,",
+    to: "      'data-switch-plain': props.label,",
+  },
+  {
+    label: 'the overview pill stops opening its surface group',
+    from: "        if (typeof props.onSelectSurface === 'function') props.onSelectSurface(surface.key)",
+    to: '        void surface.key',
+  },
+  {
+    label: 'the clear-slot option is removed from the material picker',
+    from: "          'data-media-clear': 'true',",
+    to: "          'data-media-noclear': 'true',",
+  },
+  {
+    label: 'ConfigField stops syncing external value updates',
+    from: '  React.useEffect(function () {\n    if (dirty !== true) setDraft(stored)\n  }, [stored, dirty])',
+    to: '  React.useEffect(function () {\n    if (false) setDraft(stored)\n  }, [stored, dirty])',
   },
 ]
 

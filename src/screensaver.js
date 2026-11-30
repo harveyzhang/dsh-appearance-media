@@ -234,6 +234,15 @@
   /** The timer that rotates the material. */
   var rotationTimer = null
 
+  /** The bounded wait timer for the material library. */
+  var catalogTimer = null
+
+  /** Hard-stop timer for an active exit tear animation. */
+  var breakStopTimer = null
+
+  /** Active stop callback for an exit tear animation, if one is running. */
+  var activeBreakStop = null
+
   /** The timer that lets the hint fade out on its own. */
   var hintTimer = null
 
@@ -1240,16 +1249,28 @@
       return Promise.resolve('no-material')
     }
     lastMediaId = mediaId
+    if (catalogTimer !== null) {
+      globalThis.clearTimeout(catalogTimer)
+      catalogTimer = null
+    }
     var catalogTimedOut = false
-    var catalogTimer = globalThis.setTimeout(function () {
+    catalogTimer = globalThis.setTimeout(function () {
+      catalogTimer = null
       catalogTimedOut = true
       if (visible === false) return
       standDown('catalog-timeout')
     }, CATALOG_WINDOW_MS)
     return readCatalog().then(function (catalog) {
       if (catalogTimedOut === true) return null
-      globalThis.clearTimeout(catalogTimer)
-      if (visible === false) return null
+      if (catalogTimer !== null) {
+        globalThis.clearTimeout(catalogTimer)
+        catalogTimer = null
+      }
+      if (visible === false || destroyed === true) return null
+      if (bootIsOnStage() || anotherWallpaperIsOnStage()) {
+        standDown('stage-busy', anotherWallpaperIsOnStage())
+        return null
+      }
       lastCatalogEntries = Array.isArray(catalog.entries) ? catalog.entries : []
       var entry = findEntry(lastCatalogEntries, mediaId)
       if (entry === null) {
@@ -1266,7 +1287,10 @@
       startRotation(options)
       return result
     }).catch(function (error) {
-      globalThis.clearTimeout(catalogTimer)
+      if (catalogTimer !== null) {
+        globalThis.clearTimeout(catalogTimer)
+        catalogTimer = null
+      }
       warnOnce('读不到素材库：' + String(error !== undefined && error !== null && error.message
         ? error.message
         : error))
@@ -1308,6 +1332,10 @@
     if (rotationTimer !== null) {
       globalThis.clearTimeout(rotationTimer)
       rotationTimer = null
+    }
+    if (catalogTimer !== null) {
+      globalThis.clearTimeout(catalogTimer)
+      catalogTimer = null
     }
     if (hintTimer !== null) {
       globalThis.clearTimeout(hintTimer)
@@ -1362,6 +1390,13 @@
         if (pollTimer !== null) {
           if (typeof globalThis.clearInterval === 'function') globalThis.clearInterval(pollTimer)
           pollTimer = null
+        }
+        if (activeBreakStop !== null) {
+          try { activeBreakStop() } catch (error) { /* best effort */ }
+        }
+        if (breakStopTimer !== null) {
+          globalThis.clearTimeout(breakStopTimer)
+          breakStopTimer = null
         }
       }
       clearAppearanceTimers()
@@ -1523,6 +1558,9 @@
     })
     try {
       observer.observe(body, { attributes: true })
+      if (doc.documentElement !== undefined && doc.documentElement !== null) {
+        observer.observe(doc.documentElement, { attributes: true })
+      }
     } catch (error) {
       observer = null
     }
@@ -1757,6 +1795,7 @@
     var result = applyEntry(next)
     if (result !== 'applied') return
     crossDissolve(before)
+    if (visible === true) startRotation(lastOptions)
   }
 
   /**
@@ -2052,12 +2091,18 @@
     var stop = function () {
       if (stopped) return
       stopped = true
+      if (activeBreakStop === stop) activeBreakStop = null
+      if (breakStopTimer !== null) {
+        globalThis.clearTimeout(breakStopTimer)
+        breakStopTimer = null
+      }
       if (handle !== null && typeof globalThis.cancelAnimationFrame === 'function') {
         globalThis.cancelAnimationFrame(handle)
       }
       handle = null
       finish()
     }
+    activeBreakStop = stop
     var draw = function (timestamp) {
       if (stopped) return
       var elapsed = (timestamp - startedAt) / 1000
@@ -2100,7 +2145,8 @@
     if (typeof globalThis.requestAnimationFrame === 'function') {
       handle = globalThis.requestAnimationFrame(draw)
     }
-    globalThis.setTimeout(stop, DURATION + 600)
+    if (breakStopTimer !== null) globalThis.clearTimeout(breakStopTimer)
+    breakStopTimer = globalThis.setTimeout(stop, DURATION + 600)
   }
 
   /**
@@ -2150,12 +2196,18 @@
     var stop = function () {
       if (stopped) return
       stopped = true
+      if (activeBreakStop === stop) activeBreakStop = null
+      if (breakStopTimer !== null) {
+        globalThis.clearTimeout(breakStopTimer)
+        breakStopTimer = null
+      }
       if (handle !== null && typeof globalThis.cancelAnimationFrame === 'function') {
         globalThis.cancelAnimationFrame(handle)
       }
       handle = null
       finish()
     }
+    activeBreakStop = stop
     var draw = function (timestamp) {
       if (stopped) return
       var elapsed = (timestamp - startedAt) / 1000
@@ -2193,14 +2245,10 @@
       try { surface.globalAlpha = 1 } catch (error) { /* best effort */ }
       handle = globalThis.requestAnimationFrame(draw)
     }
-    if (typeof globalThis.requestAnimationFrame !== 'function') {
-      stop()
-      return
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      handle = globalThis.requestAnimationFrame(draw)
+      breakStopTimer = globalThis.setTimeout(stop, 3600)
     }
-    handle = globalThis.requestAnimationFrame(draw)
-    // ★ A HARD STOP, so a browser that never delivers another frame cannot
-    // leave the canvas up.
-    globalThis.setTimeout(stop, 3600)
   }
 
   /**
@@ -2292,12 +2340,21 @@
     var stop = function () {
       if (stopped) return
       stopped = true
+      if (activeBreakStop === stop) activeBreakStop = null
+      if (breakStopTimer !== null) {
+        globalThis.clearTimeout(breakStopTimer)
+        breakStopTimer = null
+      }
       if (handle !== null && typeof globalThis.cancelAnimationFrame === 'function') {
         globalThis.cancelAnimationFrame(handle)
       }
       handle = null
+      redTint = null
+      blueTint = null
+      mos = null
       finish()
     }
+    activeBreakStop = stop
     var draw = function (timestamp) {
       if (stopped) return
       var elapsed = (timestamp - startedAt) / 1000
@@ -2395,14 +2452,10 @@
       }
       handle = globalThis.requestAnimationFrame(draw)
     }
-    if (typeof globalThis.requestAnimationFrame !== 'function') {
-      stop()
-      return
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      handle = globalThis.requestAnimationFrame(draw)
+      breakStopTimer = globalThis.setTimeout(stop, 3600)
     }
-    handle = globalThis.requestAnimationFrame(draw)
-    // ★ A HARD STOP, so a browser that never delivers another frame cannot
-    // leave the canvas up.
-    globalThis.setTimeout(stop, 3600)
   }
 
   /* ------------------------------------------------------- the pointer art */
@@ -2446,6 +2499,7 @@
    */
   function startPointerArt(options) {
     stopPointerArt()
+    if (prefersReducedMotion() === true) return
     if (options === undefined || options === null || typeof options !== 'object') return
     // ★ THE SWITCH ANSWERS "WHETHER" AND THE STYLE ANSWERS "WHICH". They are
     // two questions, and the second one only means anything while the first
@@ -2497,6 +2551,7 @@
       px: W / 2,
       py: H / 2,
       last: 0,
+      lastMoveAt: now(),
       dpr: dpr,
     }
     var onMove = function (event) {
@@ -2514,6 +2569,7 @@
       state.x = (event.clientX - rect.left) * dpr
       state.y = (event.clientY - rect.top) * dpr
       state.inside = true
+      state.lastMoveAt = now()
       if (state.running !== true) startLoop()
     }
     var onLeave = function () { state.inside = false }
@@ -2536,9 +2592,8 @@
      * @returns true while there is something left to draw.
      */
     var tickRipples = function (dt, timestamp) {
-      // ★ A RING EVERY 260 ms WHILE THE POINTER IS INSIDE, so the effect
-      // does not look dead when the mouse is held still.
-      if (state.inside === true) {
+      var activePointer = state.inside === true && (now() - state.lastMoveAt <= 1500)
+      if (activePointer) {
         var since = timestamp - (state.lastRing || 0)
         if (since >= 260) {
           state.lastRing = timestamp
@@ -2571,7 +2626,7 @@
       }
       state.rings = alive
       try { surface.globalAlpha = 1 } catch (error) { /* best effort */ }
-      return alive.length > 0 || state.inside === true
+      return alive.length > 0 || activePointer
     }
 
     /**
@@ -2663,7 +2718,7 @@
       } catch (error) {
         /* best effort */
       }
-      return state.inside === true
+      return state.inside === true && (now() - state.lastMoveAt <= 1500)
     }
 
     var startLoop = function () {
@@ -2781,7 +2836,10 @@
     bindWindowListeners()
     ensureObserver()
     if (pollTimer === null && typeof globalThis.setInterval === 'function') {
-      pollTimer = globalThis.setInterval(function () { evaluate() }, CHECK_MS)
+      pollTimer = globalThis.setInterval(function () {
+        if (visible === false && pageIsHidden() && hiddenFor() >= HIDDEN_GRACE_MS) return
+        evaluate()
+      }, CHECK_MS)
     }
     return true
   }

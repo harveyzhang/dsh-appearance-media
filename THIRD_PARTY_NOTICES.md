@@ -44,21 +44,17 @@ for this package.
 
 ## Runtime dependencies
 
-`@deepseek-ai/schemastery` is declared **twice**, and both declarations are
-deliberate:
+`@deepseek-ai/schemastery` is declared once in `package.json`, as a
+**peer dependency** (`"*"`):
 
-- as a **peer dependency** (`"*"`) — the Host supplies a copy of its own, and a
-  plugin must not force a second one on a profile that already has it;
-- as a **hard dependency** (`"3.19.0"`) — because a plugin installed from a
-  local checkout into a profile that has no packages of its own cannot resolve
-  the peer: Node's upward lookup from `<profile>/node_modules/<package>/` never
-  reaches the Host application's own `node_modules`. Without the hard
-  dependency, such a profile silently falls back to this package's built-in
-  compatibility layer, and the plugin loses its settings namespace.
+- the Host supplies `@deepseek-ai/schemastery` in normal DSH profiles, so this
+  plugin does not bundle or force a duplicate copy;
+- if a bare test environment has no host-supplied copy, this package falls back
+  to its built-in minimal compatibility layer so routes remain inspectable
+  without crashing.
 
-No copy of the library is vendored into this package; it is installed by the
-package manager like any other dependency. The library itself is MIT-licensed
-and its notice ships with the installed copy.
+No copy of the library is vendored into this package. The library itself is
+MIT-licensed.
 
 ## Trademarks
 

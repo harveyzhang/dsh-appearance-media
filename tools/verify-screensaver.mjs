@@ -829,6 +829,9 @@ function runSandbox(options = {}) {
     },
     document: dom.document,
     window: dom.window,
+    matchMedia: options.reducedMotion === true
+      ? () => ({ matches: true })
+      : () => ({ matches: false }),
     MutationObserver: dom.MutationObserver,
     requestAnimationFrame: clock.requestAnimationFrame,
     cancelAnimationFrame: clock.cancelAnimationFrame,
@@ -1844,6 +1847,38 @@ function releaseOrder(calls) {
   record('#78 the pointer art is not mounted while the pointer switch is off',
     facts.pointerArtMounted === false && facts.pointerStyle === null,
     JSON.stringify({ mounted: facts.pointerArtMounted, style: facts.pointerStyle }))
+}
+
+{
+  // ★ #79 rotateMs keeps rotating across multiple intervals (not just once)
+  const run = runSandbox({
+    entries: [entry('up-saver', 'saver-1.mp4'), entry('up-saver-2', 'saver-2.mp4')],
+    slotsOptions: { rotateMs: 1000 },
+  })
+  await bringUp(run)
+  const seen = [run.surface.state().mediaId]
+  run.clock.advance(1050)
+  await settle()
+  seen.push(run.surface.state().mediaId)
+  run.clock.advance(1050)
+  await settle()
+  seen.push(run.surface.state().mediaId)
+  record('#79 rotation timer reschedules itself and rotates multiple times',
+    seen[0] === 'up-saver' && seen[1] === 'up-saver-2' && seen[2] === 'up-saver',
+    'seen=' + JSON.stringify(seen))
+}
+
+{
+  // ★ #80 prefers-reduced-motion skips pointer art even when pointerEffect is on
+  const run = runSandbox({
+    reducedMotion: true,
+    slotsOptions: { pointerEffect: true, pointerStyle: 'ripples' },
+  })
+  await bringUp(run)
+  const facts = run.surface.state()
+  record('#80 prefers-reduced-motion skips mounting pointerArt',
+    facts.pointerArtMounted === false,
+    JSON.stringify({ mounted: facts.pointerArtMounted }))
 }
 
 /* ---------------------------------------------------------------- report */

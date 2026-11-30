@@ -875,6 +875,8 @@
     resolveEntryFor(slot, state.slots[slot].mediaId).then(function (entry) {
       restoring = false
       if (entry === undefined || entry === null) return
+      if (current !== null) return
+      if (state.slots[slot] === undefined || state.slots[slot].enabled !== true) return
       apply(slot, entry)
     }, function () {
       restoring = false
@@ -1093,13 +1095,27 @@
     })
   }
 
+  function onControllerVisibility() {
+    var doc = globalThis.document
+    if (doc !== undefined && doc !== null && doc.hidden === true) return
+    refresh()
+  }
+
   /**
    * Start reading the configuration.
    */
   function start() {
     if (pollTimer !== null) return
     if (typeof globalThis.setInterval === 'function') {
-      pollTimer = globalThis.setInterval(function () { refresh() }, POLL_MS)
+      pollTimer = globalThis.setInterval(function () {
+        var doc = globalThis.document
+        if (doc !== undefined && doc !== null && doc.hidden === true) return
+        refresh()
+      }, POLL_MS)
+    }
+    var doc = globalThis.document
+    if (doc !== undefined && doc !== null && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('visibilitychange', onControllerVisibility)
     }
     refresh()
   }
@@ -1108,6 +1124,10 @@
    * Stop reading the configuration.
    */
   function stop() {
+    var doc = globalThis.document
+    if (doc !== undefined && doc !== null && typeof doc.removeEventListener === 'function') {
+      doc.removeEventListener('visibilitychange', onControllerVisibility)
+    }
     if (pollTimer === null) return
     if (typeof globalThis.clearInterval === 'function') globalThis.clearInterval(pollTimer)
     pollTimer = null

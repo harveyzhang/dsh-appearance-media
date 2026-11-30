@@ -512,6 +512,21 @@ function createFakeDom(options = {}) {
     tagName: 'HEAD',
     children: [],
     parentNode: null,
+    attributes: {},
+    getAttribute(name) {
+      look('head.getAttribute:' + name)
+      return head.attributes[name]
+    },
+    setAttribute(name, value) {
+      act('head.setAttribute:' + name)
+      head.attributes[name] = String(value)
+      notifyObservers()
+    },
+    removeAttribute(name) {
+      act('head.removeAttribute:' + name)
+      delete head.attributes[name]
+      notifyObservers()
+    },
     appendChild(child) {
       act('head.appendChild:' + child.tagName)
       head.children.push(child)
@@ -2124,6 +2139,30 @@ try {
       videos.length === 0,
       'videos=' + String(videos.length)
       + ' lastResult=' + String(run.boot?.state?.().lastResult))
+  }
+
+  {
+    // ★ #56 data-dsvs-background on documentElement yields via controller.displace('boot')
+    const run = runSandbox({
+      payload: bootPayload('up-boot'),
+      catalog: { entries: [entry('up-boot')] },
+    })
+    run.resetSession()
+    await tick()
+    await run.clock.advance(10)
+    await tick()
+    await tick()
+    const displaceCalls = []
+    const origDisplace = run.controller.displace
+    run.controller.displace = function (slot) {
+      displaceCalls.push(slot)
+      return origDisplace(slot)
+    }
+    run.dom.document.documentElement.setAttribute('data-dsvs-background', '1')
+    await tick()
+    record('#56 data-dsvs-background on documentElement yields via controller.displace',
+      displaceCalls.includes('boot') && run.boot.state().yielded === true && run.videos().length === 0,
+      'displace=' + JSON.stringify(displaceCalls) + ' yielded=' + String(run.boot.state().yielded))
   }
 
   /* ---- the notes ------------------------------------------------------ */

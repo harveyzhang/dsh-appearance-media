@@ -319,6 +319,13 @@ class TestDirImport(unittest.TestCase):
         self.assertTrue(any(t.endswith(".jpg") for t in imported))
         self.assertFalse(any(t.endswith(".txt") for t in imported), "txt 不是素材")
 
+    def test_webp_is_served_without_unserved_warning(self):
+        """插件认 .webp，导入 .webp 不应报「不支持的扩展名」。"""
+        self.assertIn(".webp", IMP.PLUGIN_SERVED_EXT)
+        (self.src / "wall.webp").write_bytes(b"RIFF\x1a\x00\x00\x00WEBPVP8 \x0e\x00\x00\x000\x01\x00\x9d\x01*\x01\x00\x01\x00\x00\x00\x00\x00")
+        proc = run_cli(temp_paths(["dir", str(self.src)], self.lib, self.log), expect_code=0)
+        self.assertNotIn("不支持的扩展名", proc.stdout)
+
     def test_duplicate_content_is_not_reimported(self):
         self.lib.mkdir(parents=True)
         shutil.copy2(self.base, self.lib / "already-there.mp4")

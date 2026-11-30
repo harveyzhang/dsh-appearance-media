@@ -687,7 +687,7 @@ function main() {
     }
 
     /* ── 步骤 2 · 跑断言套件 ───────────────────────────────────────────── */
-    step(2, totalSteps, '12 套断言（每套 timeout ' + String(SUITE_TIMEOUT_SECONDS) + 's，串行）')
+    step(2, totalSteps, String(SUITE_NAMES.length) + ' 套断言（每套 timeout ' + String(SUITE_TIMEOUT_SECONDS) + 's，串行）')
     const suiteRun = runAllSuites(REPO_ROOT, '断言套件')
 
     /* ── 步骤 3 · 打包 ─────────────────────────────────────────────────── */

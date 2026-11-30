@@ -42,7 +42,7 @@
 // Usage: node tools/verify-catalog.mjs
 
 import { createHash } from 'node:crypto'
-import { cpSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, mkdirSync } from 'node:fs'
+import { cpSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -312,6 +312,7 @@ function makeContext(options = {}) {
     get(name) { return services.get(name) },
     inject(names, callback) { return callback(ctx) },
     provide() {},
+    connection: { requestRejection: () => undefined },
     logger: { info() {}, warn() {}, error() {} },
   }
 
@@ -671,6 +672,34 @@ try {
       && header(tooFar.headers, 'content-range') === 'bytes */' + String(size),
       'tooFar=' + String(tooFar.status) + ' broken=' + String(broken.status)
       + ' content-range=' + String(header(tooFar.headers, 'content-range')))
+  }
+
+  /* ---- #18b 0-byte file serves 200 (nosniff) and 416 on suffix Range --- */
+
+  {
+    const emptyFile = join(mediaPath, 'empty-fixture.png')
+    writeFileSync(emptyFile, Buffer.alloc(0))
+    try {
+      const cat = await readCatalog()
+      const emptyEntry = (cat.payload?.entries ?? []).find((item) => item.name === 'empty-fixture.png')
+      const getEmpty = emptyEntry
+        ? await drive(mediaRoute, { method: 'GET', url: MEDIA_PATH + '/' + emptyEntry.id })
+        : null
+      const rangeEmpty = emptyEntry
+        ? await drive(mediaRoute, { method: 'GET', url: MEDIA_PATH + '/' + emptyEntry.id, headers: { range: 'bytes=-5' } })
+        : null
+      record('#18b a 0-byte file answers 200 with nosniff and 416 for suffix Range without crashing',
+        emptyEntry !== undefined
+        && getEmpty?.status === 200
+        && header(getEmpty.headers, 'content-length') === '0'
+        && header(getEmpty.headers, 'x-content-type-options') === 'nosniff'
+        && getEmpty.body.length === 0
+        && rangeEmpty?.status === 416,
+        'get=' + String(getEmpty?.status) + ' nosniff=' + String(header(getEmpty?.headers, 'x-content-type-options'))
+        + ' range=' + String(rangeEmpty?.status))
+    } finally {
+      unlinkSync(emptyFile)
+    }
   }
 
   /* ---- #19 two concurrent uploads of one content leave one file ------ */

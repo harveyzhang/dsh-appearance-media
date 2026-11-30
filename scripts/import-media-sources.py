@@ -77,7 +77,7 @@ IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif"}
 #: 工具愿意搬进库的扩展名（比插件认的多几个 —— 多出来的会被插件标成「不支持的扩展名」）
 IMPORTABLE_EXT = VIDEO_EXT | IMAGE_EXT
 #: ★ 插件 `lib/catalog.js` 的 MEDIA_TYPES —— 只有这几种真会被播放/显示
-PLUGIN_SERVED_EXT = {".mp4", ".webm", ".ogv", ".jpg", ".jpeg", ".png"}
+PLUGIN_SERVED_EXT = {".mp4", ".webm", ".ogv", ".jpg", ".jpeg", ".png", ".webp"}
 
 #: 在线抓取用的浏览器指纹（照 dsh-skin 的三个 fetcher）
 USER_AGENT = (
@@ -1093,7 +1093,7 @@ def report_plan(plan, library, args, skipped=None):
 
 
 def warn_unserved(plan) -> None:
-    """提醒：插件只认 6 种扩展名（lib/catalog.js 的 MEDIA_TYPES）。"""
+    """提醒：插件只认 7 种扩展名（lib/catalog.js 的 MEDIA_TYPES）。"""
     names = sorted({e["target"] for e in plan
                     if e["action"] == "import"
                     and os.path.splitext(e["target"])[1].lower() not in PLUGIN_SERVED_EXT})

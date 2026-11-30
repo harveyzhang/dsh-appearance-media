@@ -232,6 +232,7 @@ function makeContext() {
     get(name) { return services.get(name) },
     inject(names, callback) { return callback(ctx) },
     provide() {},
+    connection: { requestRejection: () => undefined },
     logger: { info() {}, warn() {}, error() {} },
   }
 
@@ -625,6 +626,30 @@ async function runHostChecks(stage, dataDir) {
     record('H26 the delete cleans a ledger entry whose file is already gone',
       answer.status === 200 && readLedger().entries[staleId] === undefined,
       'status=' + String(answer.status) + ' still=' + String(readLedger().entries[staleId] !== undefined))
+  }
+
+  {
+    // ★ CONCURRENT DELETE + PUT /slots: neither interleaving may leave a
+    //   deleted material's id dangling in config.json.
+    const slotsRoute = harness.routes.find((route) => route.kind === 'exact' && route.path === '/appearance-media/slots')
+    const racePath = writeMaterial(mediaPath, 'race.png', Buffer.from('race-bytes'))
+    const raceId = 'fs-race-' + String(Math.round(statSync(racePath).mtimeMs))
+    const [delAns, putAns] = await Promise.all([
+      drive(mediaRoute, { method: 'DELETE', url: MEDIA_PATH + '/' + raceId }),
+      drive(slotsRoute, {
+        method: 'PUT',
+        url: '/appearance-media/slots',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ slot: 'background', mediaId: raceId }),
+      }),
+    ])
+    const afterRace = readConfig()
+    record('H26b concurrent DELETE and PUT /slots never leaves a deleted mediaId in config',
+      delAns.status === 200
+      && (putAns.status === 200 || putAns.status === 400)
+      && afterRace.config?.slots?.background?.mediaId !== raceId,
+      'del=' + String(delAns.status) + ' put=' + String(putAns.status)
+      + ' bg=' + String(afterRace.config?.slots?.background?.mediaId))
   }
 
   if (typeof cleanup === 'function') cleanup()
@@ -1297,8 +1322,8 @@ if (negative) {
     {
       name: 'the slots that pointed at the material are left pointing at it',
       file: 'lib/catalog.js',
-      from: '      await writeConfig(dataDir, { slot: name, mediaId: null })',
-      to: '      await writeConfig(dataDir, { slot: name, mediaId: id })',
+      from: '        await writeConfigUnlocked(dataDir, { slot: name, mediaId: null })',
+      to: '        await writeConfigUnlocked(dataDir, { slot: name, mediaId: id })',
       half: 'host',
     },
     {
@@ -1311,8 +1336,8 @@ if (negative) {
     {
       name: 'a failed delete does not put the material back',
       file: 'lib/catalog.js',
-      from: '    if (staged !== null) restoreStagedFile(staged, entry.sourcePath)\n    await rollbackConfig(dataDir, restore)\n    return { ok: false, status: 500, error: \'删除失败，素材没有动：\' + describeFsError(error) }\n  }\n\n  // ── 6. THE LEDGER. ──',
-      to: '    return { ok: false, status: 500, error: \'删除失败，素材没有动：\' + describeFsError(error) }\n  }\n\n  // ── 6. THE LEDGER. ──',
+      from: '      if (staged !== null) restoreStagedFile(staged, entry.sourcePath)\n      await rollbackConfig(dataDir, restore)\n      return { ok: false, status: 500, error: \'删除失败，素材没有动：\' + describeFsError(error) }\n    }\n\n    // ── 6. THE LEDGER.',
+      to: '      return { ok: false, status: 500, error: \'删除失败，素材没有动：\' + describeFsError(error) }\n    }\n\n    // ── 6. THE LEDGER.',
       half: 'host',
     },
     {
@@ -1325,7 +1350,7 @@ if (negative) {
     {
       name: 'the confirmation has no 确定 button at all',
       file: 'src/client.js',
-      from: "        h('button', {\n          type: 'button',\n          style: { ...S.button, ...S.buttonPrimary },\n          'data-media-delete-ok': 'true',\n          disabled: props.busy === true,\n          onClick: props.onConfirm,\n        }, props.busy === true ? '删除中…' : '删除'))))",
+      from: "        h('button', {\n          type: 'button',\n          style: { ...S.button, ...S.buttonDanger },\n          'data-media-delete-ok': 'true',\n          disabled: props.busy === true,\n          onClick: props.onConfirm,\n        }, props.busy === true ? '删除中…' : '删除'))))",
       to: '        null)))',
       half: 'client',
     },

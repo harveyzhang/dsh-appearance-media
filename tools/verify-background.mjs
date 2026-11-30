@@ -840,6 +840,9 @@ try {
     const twoAlphas = BACKGROUND_TEXT.includes('--dsham-l-sidebar')
     record('#2e the sidebar shares the panel opacity — one knob, one veil',
       !twoAlphas, '--dsham-l-sidebar=' + String(twoAlphas))
+    const darkBluish = /body\[data-ds-dark-theme\]\{[^}]*--dsw-static-neutral-bluish-00:rgba\(21,21,23/.test(BACKGROUND_TEXT)
+    record('#2f the dark theme --dsw-static-neutral-bluish-00 uses a dark RGB, not white',
+      darkBluish, 'darkBluish=' + String(darkBluish))
   }
 
   {

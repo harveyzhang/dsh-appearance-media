@@ -148,6 +148,7 @@ function makeContext(options = {}) {
     get(name) { return services.get(name) },
     inject(names, callback) { return callback(ctx) },
     provide() {},
+    connection: { requestRejection: () => undefined },
     logger: { info() {}, warn() {}, error() {} },
   }
 

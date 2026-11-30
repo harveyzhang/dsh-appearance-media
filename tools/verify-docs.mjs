@@ -1529,9 +1529,9 @@ const CONTROLS = [
     break: (dir) => editInCopy(dir, 'README.md', '还没发到 npm', '已发布到 npm'),
   },
   {
-    label: 'the documents claim the plugin IS listed in the marketplace',
+    label: 'the documents claim the plugin is NOT listed in the marketplace',
     section: 'state',
-    break: (dir) => editInCopy(dir, 'README.md', '还没有被收录进官方精选列表', '已经被收录进官方精选列表'),
+    break: (dir) => editInCopy(dir, 'README.md', '已经被收录进官方精选列表', '还没有被收录进官方精选列表'),
   },
   {
     label: 'the catalog entry points its icon at an SVG',
@@ -1580,8 +1580,8 @@ const CONTROLS = [
     section: 'commands',
     only: 'import-media-sources',
     break: (dir) => editInCopy(dir, 'README.md',
-      'DSH插件开发/方案与工具/import-media-sources.py',
-      'DSH插件开发/方案与工具/import-media-sources-missing.py'),
+      'scripts/import-media-sources.py',
+      'scripts/import-media-sources-missing.py'),
   },
   {
     label: 'the browser bundle is stale (src/client.js moved on, lib/client.js did not)',

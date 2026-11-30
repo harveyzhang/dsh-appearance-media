@@ -58,11 +58,11 @@
 // hashed name down would break on the next build, and a substring match on
 // `frame` alone would hit classes this build uses for something else.
 //
-// ★ `z-index` IS `0`, NOT `-1`.
+// ★ `z-index` IS `-1`, NEVER `0` OR POSITIVE.
 //
-// The body's own background is opaque, and a layer painted below it is not
-// visible at all. `z-index: 0` puts the layer above the body's background and
-// below everything the shell stacks above it.
+// Putting the backdrop at `z-index: -1` keeps it behind every in-flow element
+// of the shell while the transparent surface CSS reveals it through the body
+// and frame layers.
 //
 // ★ THE YIELDING CHECK READS, IT NEVER WRITES.
 //
@@ -225,6 +225,9 @@
   /** Whether the missing-arbitration-point warning was already printed. */
   var warned = false
 
+  /** Monotonic token cancelling stale async catalog resolutions. */
+  var lastRefreshToken = 0
+
   /**
    * The CSS that makes the host's surfaces transparent.
    *
@@ -278,12 +281,28 @@
         + '--dsw-specific-sidebar-fill:rgba(249,250,251,' + sidebar + ') !important;'
         + '}',
       'html[data-dsham-bg="on"] body[data-ds-dark-theme]{'
-        + '--dsw-static-neutral-bluish-00:rgba(255,255,255,' + panel + ') !important;'
+        + '--dsw-static-neutral-bluish-00:rgba(21,21,23,' + panel + ') !important;'
         + '--dsw-alias-bg-layer-1:rgba(35,35,36,' + panel + ') !important;'
         + '--dsw-alias-bg-layer-2:rgba(44,44,46,' + panel + ') !important;'
         + '--dsw-alias-bg-layer-3:rgba(53,54,56,' + panel + ') !important;'
         + '--dsw-alias-bg-base:rgba(21,21,23,' + panel + ') !important;'
         + '--dsw-specific-sidebar-fill:rgba(27,27,28,' + sidebar + ') !important;'
+        + '}',
+      'html[data-dsham-bg="on"] [role="dialog"]{'
+        + '--dsw-static-neutral-bluish-00:rgba(255,255,255,0.96) !important;'
+        + '--dsw-alias-bg-layer-1:rgba(255,255,255,0.96) !important;'
+        + '--dsw-alias-bg-layer-2:rgba(255,255,255,0.96) !important;'
+        + '--dsw-alias-bg-layer-3:rgba(255,255,255,0.96) !important;'
+        + '--dsw-alias-bg-base:rgba(255,255,255,0.96) !important;'
+        + 'backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);'
+        + '}',
+      'html[data-dsham-bg="on"] body[data-ds-dark-theme] [role="dialog"]{'
+        + '--dsw-static-neutral-bluish-00:rgba(21,21,23,0.96) !important;'
+        + '--dsw-alias-bg-layer-1:rgba(35,35,36,0.96) !important;'
+        + '--dsw-alias-bg-layer-2:rgba(44,44,46,0.96) !important;'
+        + '--dsw-alias-bg-layer-3:rgba(53,54,56,0.96) !important;'
+        + '--dsw-alias-bg-base:rgba(21,21,23,0.96) !important;'
+        + 'backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);'
         + '}',
     ].join('\n')
   }
@@ -296,7 +315,7 @@
    * the screensaver) use it too ⇒ a rule on the class itself would restyle
    * their overlays as well.
    *
-   * ★ `z-index: 0`, NEVER A NEGATIVE VALUE.
+   * ★ `z-index: -1`, NEVER `0` OR POSITIVE.
    *
    * @returns the CSS text.
    */
@@ -910,6 +929,9 @@
     })
     try {
       observer.observe(body, { attributes: true })
+      if (doc.documentElement !== undefined && doc.documentElement !== null) {
+        observer.observe(doc.documentElement, { attributes: true })
+      }
     } catch (error) {
       observer = null
     }
@@ -944,7 +966,10 @@
     }
     ensureObserver()
     if (pollTimer === null && typeof globalThis.setInterval === 'function') {
-      pollTimer = globalThis.setInterval(function () { refresh() }, POLL_MS)
+      pollTimer = globalThis.setInterval(function () {
+        if (pageIsHidden()) return
+        refresh()
+      }, POLL_MS)
     }
     return true
   }
@@ -1305,7 +1330,24 @@
       // the surface that just took over, and would undo the teardown.
       if (revision === lastRevision) return null
 
+      var token = (lastRefreshToken = lastRefreshToken + 1)
       return readCatalog().then(function (catalog) {
+        if (token !== lastRefreshToken) return null
+        if (yielding === true || pageIsHidden() || anotherWallpaperIsOnStage()) return null
+        var liveStage = null
+        var liveSnapshot = null
+        var liveController = arbitrationPoint()
+        if (liveController !== null && typeof liveController.state === 'function') {
+          try {
+            liveSnapshot = liveController.state()
+            liveStage = liveSnapshot !== undefined && liveSnapshot !== null ? liveSnapshot.slot : null
+          } catch (error) {
+            liveStage = null
+          }
+        }
+        if (liveStage !== null && liveStage !== undefined && liveStage !== SLOT) return null
+        if (liveSnapshot && liveSnapshot.slots && liveSnapshot.slots[SLOT]
+          && liveSnapshot.slots[SLOT].enabled === false) return null
         var entries = catalog.entries
         var entry = findEntry(entries, mediaId)
         if (entry === null) {

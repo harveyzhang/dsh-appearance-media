@@ -663,6 +663,26 @@ try {
       + ' plays=' + String(plays))
   }
 
+  {
+    const run = runSandbox({ dom: { playRefusesFirst: true } })
+    const renderer = run.renderers.create(entry('up-resume'), { loop: false, muted: false, volume: 0.5 })
+    const element = renderer.el()
+    const downgrades = []
+    renderer.onDowngrade((reason) => { downgrades.push(reason) })
+    let settled = 'pending'
+    await renderer.resume().then(() => { settled = 'resolved' }, () => { settled = 'rejected' })
+    const plays = run.dom.calls.filter((call) => call === 'play').length
+    renderer.dispose()
+    // Reset refusal trigger and verify dispose cleared downgradeCbs (no error & no further callback)
+    element.playAttempts = undefined
+    element.muted = false
+    await renderer.resume().catch(() => {})
+    record('#14e resume() also retries muted on autoplay refusal and dispose() clears downgrade listeners',
+      settled === 'resolved' && element.muted === true && plays >= 2 && downgrades.length === 1,
+      'settled=' + settled + ' muted=' + String(element.muted) + ' plays=' + String(plays)
+      + ' downgrades=' + JSON.stringify(downgrades))
+  }
+
   /* ---- the arbitration point --------------------------------------- */
 
   {

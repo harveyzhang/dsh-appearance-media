@@ -250,6 +250,25 @@
     video.addEventListener('waiting', onStall)
     if (video.readyState >= 2) fireShown()
 
+    function playWithMutedFallback() {
+      var promise = video.play()
+      if (promise === undefined || promise === null || typeof promise.catch !== 'function') {
+        return promise
+      }
+      return promise.catch(function (error) {
+        if (video.muted === false && isAutoplayRefusal(error)) {
+          // ★ THE MUTE HAS TO HAPPEN BEFORE THE RETRY, not after: the
+          //   element reads its muted state when the play is requested.
+          video.muted = true
+          for (var i = 0; i < downgradeCbs.length; i += 1) {
+            try { downgradeCbs[i]('autoplay-refused') } catch (failure) { /* a listener owns its own failure */ }
+          }
+          return video.play()
+        }
+        throw error
+      })
+    }
+
     return {
       kind: 'video',
       el: function () { return video },
@@ -267,24 +286,7 @@
        *
        * @returns a promise for the start, or undefined.
        */
-      start: function () {
-        var promise = video.play()
-        if (promise === undefined || promise === null || typeof promise.catch !== 'function') {
-          return promise
-        }
-        return promise.catch(function (error) {
-          if (video.muted === false && isAutoplayRefusal(error)) {
-            // ★ THE MUTE HAS TO HAPPEN BEFORE THE RETRY, not after: the
-            //   element reads its muted state when the play is requested.
-            video.muted = true
-            for (var i = 0; i < downgradeCbs.length; i += 1) {
-              try { downgradeCbs[i]('autoplay-refused') } catch (failure) { /* a listener owns its own failure */ }
-            }
-            return video.play()
-          }
-          throw error
-        })
-      },
+      start: playWithMutedFallback,
       /**
        * The teardown, in the fixed order: pause, clear the source, unbind the
        * listeners, drop the observers, clear the timers.
@@ -308,6 +310,7 @@
         endedCbs.length = 0
         errorCbs.length = 0
         stallCbs.length = 0
+        downgradeCbs.length = 0
       },
       onShown: function (fn) { shownCbs.push(fn) },
       onEnded: function (fn) { endedCbs.push(fn) },
@@ -336,9 +339,7 @@
        * Continue where the element left off.
        * @returns the play promise, so the caller can see a refusal.
        */
-      resume: function () {
-        return video.play()
-      },
+      resume: playWithMutedFallback,
       hasAudio: function () { return true },
       setVolume: function (value) {
         if (typeof value !== 'number' || !isFinite(value)) return

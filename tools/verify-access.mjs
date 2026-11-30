@@ -194,6 +194,22 @@ print(verdict('the guard is applied at registration, so a new route cannot forge
     'status=' + status + ' ownLogicRan=' + ownLogicRan))
 }
 
+// ⑦ missing connection or missing requestRejection fails closed with 403
+{
+  let ranMissingConn = false
+  const g1 = mod.guardHandler(() => { ranMissingConn = true }, undefined)
+  const r1 = fakeResponse()
+  g1({ method: 'GET', url: '/appearance-media/health', headers: {} }, r1.res)
+  let ranMissingFn = false
+  const g2 = mod.guardHandler(() => { ranMissingFn = true }, {})
+  const r2 = fakeResponse()
+  g2({ method: 'GET', url: '/appearance-media/health', headers: {} }, r2.res)
+  print(verdict('guardHandler fails closed with 403 when connection.requestRejection is missing',
+    r1.read().status === 403 && ranMissingConn === false
+      && r2.read().status === 403 && ranMissingFn === false,
+    'missingConn=' + r1.read().status + ' missingFn=' + r2.read().status))
+}
+
 // ── the reverse controls ────────────────────────────────────────────────────
 
 /**
@@ -227,7 +243,7 @@ async function runNegativeControls() {
         const path = join(dir, 'index.js')
         const text = readFileSync(path, 'utf8')
         writeFileSync(path, text.replace(
-          '    const rejection = connection?.requestRejection?.(req)',
+          '    const rejection = connection.requestRejection(req)',
           '    const rejection = undefined'))
       },
     },
