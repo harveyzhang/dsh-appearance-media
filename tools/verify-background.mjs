@@ -635,6 +635,8 @@ function runSandbox(options = {}) {
   const controllerText = options.controller === undefined ? CONTROLLER_TEXT : options.controller
   const fetchLog = []
   const warnings = []
+  const timeouts = []
+  let timerSeq = 0
   let payload = options.payload === undefined ? slotsPayload() : options.payload
   let catalog = options.catalog === undefined ? catalogPayload([entry('up-bg')]) : options.catalog
 
@@ -644,8 +646,16 @@ function runSandbox(options = {}) {
       warn(...args) { warnings.push(args.map((arg) => String(arg)).join(' ')) },
       error() {},
     },
-    setTimeout() { return 0 },
-    clearTimeout() {},
+    setTimeout(fn, ms) {
+      timerSeq += 1
+      timeouts.push({ id: timerSeq, fn, ms, cleared: false })
+      return timerSeq
+    },
+    clearTimeout(id) {
+      for (const row of timeouts) {
+        if (row.id === id) row.cleared = true
+      }
+    },
     setInterval(fn, ms) {
       dom.act('setInterval')
       dom.intervals.push({ fn, ms })
@@ -681,6 +691,7 @@ function runSandbox(options = {}) {
     dom,
     fetchLog,
     warnings,
+    timeouts,
     controller: sandbox.__DSH_APPEARANCE_CONTROLLER__,
     background: sandbox.__DSH_APPEARANCE_BACKGROUND__,
     renderers: sandbox.__DSH_APPEARANCE_RENDERERS__,
@@ -1949,6 +1960,83 @@ try {
     record('#37 C4 the background is put back by the arbitration point — with the material of the moment',
       goodOk && !brokenOk,
       'good=' + JSON.stringify(good) + ' broken=' + JSON.stringify(broken))
+  }
+
+  {
+    // #38 mask sits above media (z-index:1 > z-index:0) with pointer-events:none
+    const run = runSandbox({
+      payload: slotsPayload({ slots: { background: { enabled: true, mediaId: 'up-bg', revision: 1 } } }),
+    })
+    await tick()
+    const css = String(run.styles()[0]?.textContent || '')
+    record('#38 the background mask stacks above the media inside .dsham-bg-layer',
+      css.includes('.dsham-bg-layer .dsham-media{') && css.includes('z-index:0;')
+        && css.includes('.dsham-bg-mask{') && css.includes('z-index:1;pointer-events:none;'),
+      css.slice(css.indexOf('.dsham-bg-layer')))
+  }
+
+  {
+    // #39 instant handover wakeup when another slot releases to stage=null
+    const run = runSandbox({
+      payload: slotsPayload({ slots: { background: { enabled: true, mediaId: 'up-bg', revision: 2 } } }),
+      background: null,
+    })
+    run.controller.registerHost('boot', {
+      createElement: (tag) => run.dom.document.createElement(tag),
+      mount: () => {},
+      unmount: () => {},
+      ensure: () => true,
+    })
+    run.controller.apply('boot', { id: 'up-boot', kind: 'video', mediaUrl: '/appearance-media/media/up-boot' })
+    await tick()
+    vm.runInContext(BACKGROUND_TEXT, run.sandbox, { filename: 'background.js' })
+    await tick()
+    await tick()
+    const beforeRelease = run.layers().length
+    // Release boot: stage becomes null (`changed: ['boot']`) without touching poll interval
+    run.controller.release('boot')
+    await tick()
+    await tick()
+    await tick()
+    const afterRelease = run.layers().length
+    record('#39 releasing another slot wakes background immediately without waiting for poll',
+      beforeRelease === 0 && afterRelease === 1,
+      'before=' + beforeRelease + ' after=' + afterRelease)
+  }
+
+  {
+    // #40 background source=pool random pick, next(), and rotateMs auto-rotation
+    const run = runSandbox({
+      catalog: {
+        revision: 1,
+        entries: [
+          { id: 'bg-1', name: 'One', kind: 'video', ext: '.mp4', bytes: 100, mediaUrl: '/appearance-media/media/bg-1' },
+          { id: 'bg-2', name: 'Two', kind: 'video', ext: '.mp4', bytes: 100, mediaUrl: '/appearance-media/media/bg-2' },
+        ],
+      },
+      payload: slotsPayload({
+        slots: { background: { enabled: true, mediaId: null, revision: 2 } },
+        options: { background: { source: 'pool', pool: ['bg-1', 'bg-2'], rotateMs: 5000 } },
+      }),
+    })
+    await tick()
+    await tick()
+    const bgSurface = run.sandbox.__DSH_APPEARANCE_BACKGROUND__
+    const firstId = bgSurface.state().mediaId
+    await bgSurface.next()
+    await tick()
+    const afterNextId = bgSurface.state().mediaId
+    const activeTimer = run.timeouts.filter((t) => t.cleared !== true && t.ms === 5000).pop()
+    if (activeTimer !== undefined) activeTimer.fn()
+    await tick()
+    await tick()
+    const afterRotateId = bgSurface.state().mediaId
+    record('#40 background pool mode picks randomly, supports next(), and rotates on rotateMs',
+      (firstId === 'bg-1' || firstId === 'bg-2')
+        && afterNextId !== firstId && (afterNextId === 'bg-1' || afterNextId === 'bg-2')
+        && activeTimer !== undefined
+        && afterRotateId !== afterNextId && (afterRotateId === 'bg-1' || afterRotateId === 'bg-2'),
+      'first=' + firstId + ' next=' + afterNextId + ' rotated=' + afterRotateId)
   }
 
 } catch (error) {

@@ -1167,6 +1167,19 @@ try {
       refused.length === Object.keys(declared).length
       && refused.every((line) => !line.includes('200') && !line.includes('CHANGED')),
       refused.join(' '))
+
+    // ★ #45 background pool options (`source`, `pool`, `rotateMs`).
+    const bgBefore = (await readSlots()).payload?.config?.options?.background ?? {}
+    expectedRevision += 1
+    const bgSourcePut = await putSlots({ options: { background: { source: 'pool', rotateMs: 300000 } } })
+    const bgBadPut = await putSlots({ options: { background: { source: 'bogus' } } })
+    record('#45 background pool options carry defaults, accept valid values, and refuse invalid enum',
+      bgBefore.source === 'media' && Array.isArray(bgBefore.pool) && bgBefore.rotateMs === 0
+        && bgSourcePut.answer.status === 200
+        && bgSourcePut.payload?.config?.options?.background?.source === 'pool'
+        && bgSourcePut.payload?.config?.options?.background?.rotateMs === 300000
+        && bgBadPut.answer.status === 400,
+      'before=' + JSON.stringify(bgBefore) + ' badStatus=' + String(bgBadPut.answer.status))
   }
 
   if (typeof cleanup === 'function') cleanup()

@@ -1719,38 +1719,79 @@ async function runChecks(clientPath) {
       await app.settle()
     }
   }
-  clickIfPresent(findByAttr(app.render('page'), 'data-choice', '素材来源=pool'))
+  clickIfPresent(findByAttr(app.render('page'), 'data-overview', 'screensaver'))
+  const scrCollapsedAfterPill = findByAttr(app.render('page'), 'data-surface', 'screensaver')
+  const overviewToggledOff = scrCollapsedAfterPill !== null && scrCollapsedAfterPill.props['data-open'] === '0'
+  const bootGroupForPool = findByAttr(app.render('page'), 'data-surface', 'boot')
+  clickIfPresent(bootGroupForPool === null ? null : findByAttr(bootGroupForPool, 'data-choice', '素材来源=pool'))
   await app.settle()
   const poolSwitchedTree = app.render('page')
-  const poolShown = findByAttr(poolSwitchedTree, 'data-pool-open') !== null
+  const bootGroupSwitched = findByAttr(poolSwitchedTree, 'data-surface', 'boot')
+  const poolShown = bootGroupSwitched !== null && findByAttr(bootGroupSwitched, 'data-pool-open') !== null
   const bootMediaRowHidden = findByAttr(poolSwitchedTree, 'data-media-row', 'boot') === null
-  clickIfPresent(findByAttr(poolSwitchedTree, 'data-choice', '素材来源=media'))
+  clickIfPresent(bootGroupSwitched === null ? null : findByAttr(bootGroupSwitched, 'data-choice', '素材来源=media'))
   await app.settle()
-  record('#74 overview pill opens its group and dependent controls hide when inactive',
-    scrExpanded === true && scrVolHiddenInit === true && scrVolVisible === true
+  record('#74 overview pill toggles its group and dependent controls hide when inactive',
+    scrExpanded === true && overviewToggledOff === true
+      && scrVolHiddenInit === true && scrVolVisible === true
       && poolShown === true && bootMediaRowHidden === true,
-    'expanded=' + scrExpanded + ' volInitHide=' + scrVolHiddenInit + ' volVis=' + scrVolVisible + ' pool=' + poolShown)
+    'expanded=' + scrExpanded + ' toggledOff=' + overviewToggledOff
+      + ' volInitHide=' + scrVolHiddenInit + ' volVis=' + scrVolVisible + ' pool=' + poolShown)
 
-  // #75 clear-slot radio + inline upload button in MediaPickerDialog
+  // #77 background random pool mode UI + 换一段 button + rotateMs
+  const bgGroupBefore = findByAttr(app.render('page'), 'data-surface', 'background')
+  clickIfPresent(bgGroupBefore === null ? null : findByAttr(bgGroupBefore, 'data-choice', '素材来源=pool'))
+  await app.settle()
+  const bgPoolTree = app.render('page')
+  const bgGroupPool = findByAttr(bgPoolTree, 'data-surface', 'background')
+  const bgPoolOpen = bgGroupPool !== null ? findByAttr(bgGroupPool, 'data-pool-open') : null
+  const bgNextBtn = bgGroupPool !== null ? findByAttr(bgGroupPool, 'data-bg-next', 'true') : null
+  const bgRotateOption = bgGroupPool !== null ? findByAttr(bgGroupPool, 'data-option', 'rotateMs') : null
+  const bgMediaRowHidden = bgGroupPool !== null && findByAttr(bgGroupPool, 'data-media-row', 'background') === null
+  const bgOverviewPill = findByAttr(bgPoolTree, 'data-overview', 'background')
+  clickIfPresent(bgGroupPool === null ? null : findByAttr(bgGroupPool, 'data-choice', '素材来源=media'))
+  await app.settle()
+  record('#77 background pool mode shows 背景素材池, 换一段, rotateMs and hides single media row',
+    bgPoolOpen !== null && textOf(bgPoolOpen).includes('背景素材池')
+      && bgNextBtn !== null && textOf(bgNextBtn) === '换一段'
+      && bgRotateOption !== null && bgMediaRowHidden === true
+      && bgOverviewPill !== null && textOf(bgOverviewPill).includes('整个素材库随机'),
+    'pool=' + (bgPoolOpen !== null) + ' next=' + (bgNextBtn !== null)
+      + ' rotate=' + (bgRotateOption !== null) + ' hidden=' + bgMediaRowHidden)
+
+  // #75 clear-slot radio + inline upload button + selected-row highlight in MediaPickerDialog
   clickIfPresent(findByAttr(app.render('page'), 'data-media-row', 'background'))
   await app.settle()
   const clearPickerTree = app.render('page')
   const clearRadio = findByAttr(clearPickerTree, 'data-media-clear', 'true')
   const inlineUpload = findByAttr(clearPickerTree, 'data-media-picker-upload', 'true')
+  const radioCInPicker = findByAttr(clearPickerTree, 'data-media-radio', 'c.png')
+  if (radioCInPicker && radioCInPicker.props && typeof radioCInPicker.props.onChange === 'function') {
+    radioCInPicker.props.onChange({ target: { checked: true } })
+  }
+  const cPickedTree = app.render('page')
+  const selectedRowWrap = findByAttr(cPickedTree, 'data-media-id', 'c.png')
+  const selectedRowHighlight = selectedRowWrap !== null
+    && findAll(selectedRowWrap, function (node) {
+      return node.props && node.props.style
+        && String(node.props.style.backgroundColor || '').includes('9%, transparent')
+    }).length > 0
   const writesBeforeClear = app.state.writes.length
-  if (clearRadio && clearRadio.props && typeof clearRadio.props.onChange === 'function') {
-    clearRadio.props.onChange({ target: { checked: true } })
+  const clearRadioAfter = findByAttr(cPickedTree, 'data-media-clear', 'true')
+  if (clearRadioAfter && clearRadioAfter.props && typeof clearRadioAfter.props.onChange === 'function') {
+    clearRadioAfter.props.onChange({ target: { checked: true } })
   }
   const clearReadyTree = app.render('page')
   clickIfPresent(findByAttr(clearReadyTree, 'data-media-apply'))
   await app.settle()
   const clearWrites = app.state.writes.slice(writesBeforeClear)
-  record('#75 picker offers clear-slot radio (writes mediaId: null) and inline upload',
-    clearRadio !== null && inlineUpload !== null
+  record('#75 picker offers clear-slot radio (writes mediaId: null), inline upload, and selected highlight',
+    clearRadio !== null && inlineUpload !== null && radioCInPicker !== null
+      && selectedRowHighlight === true
       && clearWrites.length === 1
       && clearWrites[0].body.slot === 'background'
       && clearWrites[0].body.mediaId === null,
-    JSON.stringify(clearWrites))
+    'highlight=' + selectedRowHighlight + ' writes=' + JSON.stringify(clearWrites))
 
   // #76 BundleConfigPanel ConfigField renders as component and syncs external changes
   const bundleCfg = app.registered.filter(function (r) { return r.slot === 'plugins.bundle.config' })[0]
@@ -1848,18 +1889,18 @@ const CONTROLS = [
   },
   {
     label: 'the picker stops saying that an empty selection is the whole library',
-    from: "      h('div', { style: S.sheetNote }, '不选 = 整个素材库随机。勾选后，片头只从选中的素材里挑。'),",
+    from: "      h('div', { style: S.sheetNote }, note),",
     to: "      h('div', { style: S.sheetNote }, '素材列表'),",
   },
   {
     label: 'the pool write sends a string instead of a list of ids',
-    from: "    setOption('boot', 'pool', ids)",
-    to: "    setOption('boot', 'pool', ids.join(','))",
+    from: "    setOption(poolSurface, 'pool', ids)",
+    to: "    setOption(poolSurface, 'pool', ids.join(','))",
   },
   {
     label: 'the pool write clobbers the other boot options',
-    from: "    setOption('boot', 'pool', ids)",
-    to: "    setOption('boot', 'pool', ids)\n    setOption('boot', 'enterMode', 'click')",
+    from: "    setOption(poolSurface, 'pool', ids)",
+    to: "    setOption(poolSurface, 'pool', ids)\n    setOption(poolSurface, 'enterMode', 'click')",
   },
   {
     label: '全选 selects nothing',
@@ -1984,7 +2025,7 @@ const CONTROLS = [
 
   {
     label: 'the material summary row is gone',
-    from: "        surface.key === 'boot' && optionValue(config, 'boot', 'source') === 'pool'\n          ? null\n          : MediaSummaryRow({",
+    from: "        usesPool\n          ? null\n          : MediaSummaryRow({",
     to: '        true\n          ? null\n          : MediaSummaryRow({',
   },
   {
@@ -2126,6 +2167,21 @@ const CONTROLS = [
     label: 'ConfigField stops syncing external value updates',
     from: '  React.useEffect(function () {\n    if (dirty !== true) setDraft(stored)\n  }, [stored, dirty])',
     to: '  React.useEffect(function () {\n    if (false) setDraft(stored)\n  }, [stored, dirty])',
+  },
+  {
+    label: 'the overview pill stops toggling off on second click',
+    from: '    const nextOpen = !(groups[key] === true)',
+    to: '    const nextOpen = true',
+  },
+  {
+    label: 'background pool mode forgets to hide its single material row',
+    from: "        usesPool\n          ? null\n          : MediaSummaryRow({",
+    to: "        false\n          ? null\n          : MediaSummaryRow({",
+  },
+  {
+    label: 'selected material row in picker drops its accent highlight',
+    from: "      h('div', { style: isSelected ? { ...S.pickRow, backgroundColor: C.accentWash } : S.pickRow },",
+    to: "      h('div', { style: S.pickRow },",
   },
 ]
 

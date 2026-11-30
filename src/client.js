@@ -884,6 +884,8 @@ const SURFACES = [
       { field: 'surface', label: '背景遮罩浓度', kind: 'slider', min: 0, max: 1, step: 0.05, hint: '在背景上叠一层纯色柔化，让前景更清晰：0 是原画，1 完全遮盖' },
       { field: 'muted', label: '静音', kind: 'switch', hint: '背景视频不出声' },
       { field: 'pauseWhenHidden', label: '窗口隐藏时暂停', kind: 'switch', hint: '窗口不在前台时把背景停下来' },
+      { field: 'source', label: '素材来源', kind: 'choice', choices: [['media', '指定片段'], ['pool', '从素材库随机']], hint: '固定放选中的那一段，还是每次从库里随机挑' },
+      { field: 'rotateMs', label: '定时切换', kind: 'choice', choices: [[0, '不轮换'], [300000, '5 分钟'], [900000, '15 分钟'], [1800000, '30 分钟'], [3600000, '1 小时']], when: { field: 'source', equals: 'pool' }, hint: '每隔多久自动换一段背景；选「不轮换」则本次会话保持同一段' },
     ],
   },
   {
@@ -1513,17 +1515,18 @@ function MediaPickerDialog(props) {
     const isDeleting = props.deleteBusy === true
       && props.deleteRequest !== null && props.deleteRequest !== undefined
       && props.deleteRequest.id === entry.id
+    const isSelected = draft === entry.id
     rows.push(h('div', {
       key: 'e-' + entry.id,
       style: S.materialWrap,
       'data-media-id': entry.id,
     },
-      h('div', { style: S.pickRow },
+      h('div', { style: isSelected ? { ...S.pickRow, backgroundColor: C.accentWash } : S.pickRow },
         h('label', { style: S.pickLabel },
           h('input', {
             type: 'radio',
             name: 'dsham-media-' + props.surface,
-            checked: draft === entry.id,
+            checked: isSelected,
             style: S.radio,
             'data-media-radio': entry.id,
             onChange: function () { props.onPick(entry.id) },
@@ -1584,15 +1587,16 @@ function MediaPickerDialog(props) {
   // ★ CLEAR-SLOT OPTION AT THE TOP OF NON-EMPTY LISTS, so a surface can drop
   // its material without hunting for another route.
   if (rows.length > 0) {
+    const isClearSelected = draft === null || draft === undefined || draft === ''
     rows.unshift(h('div', {
       key: 'e-clear',
-      style: S.pickRow,
+      style: isClearSelected ? { ...S.pickRow, backgroundColor: C.accentWash } : S.pickRow,
     },
       h('label', { style: S.pickLabel },
         h('input', {
           type: 'radio',
           name: 'dsham-media-' + props.surface,
-          checked: draft === null || draft === undefined || draft === '',
+          checked: isClearSelected,
           style: S.radio,
           'data-media-clear': 'true',
           onChange: function () { props.onPick(null) },
@@ -1698,8 +1702,9 @@ function MediaPickerDialog(props) {
  * @param config - the whole configuration.
  * @returns the ids, as a list of strings.
  */
-function poolIds(config) {
-  const raw = optionValue(config, 'boot', 'pool')
+function poolIds(config, group) {
+  const key = typeof group === 'string' && group !== '' ? group : 'boot'
+  const raw = optionValue(config, key, 'pool')
   if (!Array.isArray(raw)) return []
   return raw.filter(function (id) { return typeof id === 'string' && id !== '' })
 }
@@ -1761,6 +1766,10 @@ function surfaceSummary(surface, config, entries) {
   const slot = slots[surface.key] !== undefined ? slots[surface.key] : {}
   if (slot.enabled !== true) return '已关闭'
   if (surface.key === 'background') {
+    if (optionValue(config, 'background', 'source') === 'pool') {
+      const ids = poolIds(config, 'background')
+      return '已开启 · ' + (ids.length > 0 ? '随机池（' + String(ids.length) + ' 段）' : '整个素材库随机')
+    }
     const mediaId = typeof slot.mediaId === 'string' ? slot.mediaId : null
     const entry = entries.filter(function (e) { return e.id === mediaId })[0]
     return '已开启 · 当前：' + (entry !== undefined ? entry.name : '未选择')
@@ -1783,18 +1792,28 @@ function surfaceSummary(surface, config, entries) {
  * @returns the row element.
  */
 function PoolRow(props) {
-  return h('button', {
+  const title = typeof props.title === 'string' && props.title !== '' ? props.title : '片头素材池'
+  const button = h('button', {
     type: 'button',
-    style: S.poolRow,
+    style: props.onNext !== undefined ? { ...S.poolRow, flex: '1 1 auto', width: 'auto' } : S.poolRow,
     'data-pool-open': 'true',
     'aria-haspopup': 'dialog',
     onClick: props.onOpen,
   },
     h('span', { style: S.itemText },
-      h('span', { style: S.itemTitle }, '片头素材池'),
+      h('span', { style: S.itemTitle }, title),
       h('span', { style: S.itemHint }, '不选 = 整个素材库随机；勾选后只从选中的素材里挑')),
     h('span', { style: S.poolValue, 'data-pool-count': 'true' },
       String(props.total) + ' 段，已选 ' + String(props.selected) + ' ›'))
+  if (typeof props.onNext !== 'function') return button
+  return h('div', { style: S.row },
+    button,
+    h('button', {
+      type: 'button',
+      style: S.button,
+      'data-bg-next': 'true',
+      onClick: props.onNext,
+    }, '换一段'))
 }
 
 /**
@@ -1811,10 +1830,15 @@ function PoolRow(props) {
  * selection, and it must not throw while showing it. Such a row is marked
  * 已丢失, so the user can see it and un-tick it.
  *
- * @param props - { entries, draft, onToggle, onAll, onNone, onConfirm, onClose }.
+ * @param props - { surface, entries, draft, onToggle, onAll, onNone, onConfirm, onClose }.
  * @returns the dialog element.
  */
 function PoolDialog(props) {
+  const isBg = props.surface === 'background'
+  const title = isBg ? '背景素材池' : '片头素材池'
+  const note = isBg
+    ? '不选 = 整个素材库随机。勾选后，背景只从选中的素材里挑。'
+    : '不选 = 整个素材库随机。勾选后，片头只从选中的素材里挑。'
   const entries = props.entries
   const draft = props.draft
   // ★ A NULL-PROTOTYPE MAP. A material whose id is `constructor` or
@@ -1825,10 +1849,14 @@ function PoolDialog(props) {
   const missing = draft.filter(function (id) { return known[id] !== true })
   const rows = []
   for (const entry of entries) {
-    rows.push(h('label', { key: 'e-' + entry.id, style: S.pickRow },
+    const checked = draft.indexOf(entry.id) !== -1
+    rows.push(h('label', {
+      key: 'e-' + entry.id,
+      style: checked ? { ...S.pickRow, backgroundColor: C.accentWash } : S.pickRow,
+    },
       h('input', {
         type: 'checkbox',
-        checked: draft.indexOf(entry.id) !== -1,
+        checked: checked,
         'data-pool-check': entry.id,
         onChange: function () { props.onToggle(entry.id) },
       }),
@@ -1837,7 +1865,7 @@ function PoolDialog(props) {
       h('span', { style: S.pickMeta }, formatBytes(entry.bytes))))
   }
   for (const id of missing) {
-    rows.push(h('label', { key: 'm-' + id, style: S.pickRow },
+    rows.push(h('label', { key: 'm-' + id, style: { ...S.pickRow, backgroundColor: C.accentWash } },
       h('input', {
         type: 'checkbox',
         checked: true,
@@ -1857,11 +1885,11 @@ function PoolDialog(props) {
       style: S.sheet,
       role: 'dialog',
       'aria-modal': 'true',
-      'aria-label': '片头素材池',
+      'aria-label': title,
       onClick: function (event) { event.stopPropagation() },
     },
-      h('div', { style: S.sheetTitle }, '片头素材池'),
-      h('div', { style: S.sheetNote }, '不选 = 整个素材库随机。勾选后，片头只从选中的素材里挑。'),
+      h('div', { style: S.sheetTitle }, title),
+      h('div', { style: S.sheetNote }, note),
       h('div', { style: S.pickList },
         rows.length === 0 ? h('div', { style: S.empty }, '素材库是空的。') : rows),
       h('div', { style: S.sheetActs },
@@ -1916,6 +1944,12 @@ function SurfaceGroup(props) {
   const mediaEntry = props.entries.filter(function (e) { return e.id === mediaId })[0]
   const mediaMissing = mediaId !== null && mediaId !== '' && mediaEntry === undefined
   const summary = surfaceSummary(surface, config, props.entries)
+  const usesPool = (surface.key === 'boot' || surface.key === 'background')
+    && optionValue(config, surface.key, 'source') === 'pool'
+  const nextBackground = function () {
+    const bg = typeof globalThis !== 'undefined' ? globalThis.__DSH_APPEARANCE_BACKGROUND__ : null
+    if (bg !== undefined && bg !== null && typeof bg.next === 'function') bg.next()
+  }
   return h('div', {
     style: open ? { ...S.group, ...S.groupOpen } : S.group,
     'data-surface': surface.key,
@@ -1948,14 +1982,16 @@ function SurfaceGroup(props) {
     open
       ? h('div', { style: S.groupBody, 'data-group-body': surface.key },
         h('div', { style: S.itemStack }, controls),
-        surface.key === 'boot' && optionValue(config, 'boot', 'source') === 'pool'
+        usesPool
           ? PoolRow({
+            title: surface.key === 'background' ? '背景素材池' : '片头素材池',
             total: props.entries.length,
-            selected: poolIds(config).length,
-            onOpen: props.onOpenPool,
+            selected: poolIds(config, surface.key).length,
+            onOpen: function () { props.onOpenPool(surface.key) },
+            onNext: surface.key === 'background' ? nextBackground : undefined,
           })
           : null,
-        surface.key === 'boot' && optionValue(config, 'boot', 'source') === 'pool'
+        usesPool
           ? null
           : MediaSummaryRow({
             surface: surface.key,
@@ -1983,26 +2019,31 @@ function SurfaceGroup(props) {
  */
 function SurfaceOverview(props) {
   const slots = props.config !== null && props.config !== undefined && props.config.slots !== undefined ? props.config.slots : {}
+  const groups = props.groups !== undefined && props.groups !== null ? props.groups : {}
   const items = props.surfaces.map(function (surface) {
     const slot = slots[surface.key] !== undefined ? slots[surface.key] : {}
     const enabled = slot.enabled === true
+    const isOpen = groups[surface.key] === true
     const mediaId = typeof slot.mediaId === 'string' && slot.mediaId !== '' ? slot.mediaId : null
     const entry = props.entries.filter(function (e) { return e.id === mediaId })[0]
     let meta = '未选择'
     if (enabled !== true) {
       meta = '已关闭'
-    } else if (surface.key === 'boot' && optionValue(props.config, 'boot', 'source') === 'pool') {
-      const ids = poolIds(props.config)
+    } else if ((surface.key === 'boot' || surface.key === 'background')
+      && optionValue(props.config, surface.key, 'source') === 'pool') {
+      const ids = poolIds(props.config, surface.key)
       meta = ids.length > 0 ? '随机池（' + String(ids.length) + ' 段）' : '整个素材库随机'
     } else if (entry !== undefined) {
       meta = entry.name
     } else if (mediaId !== null) {
       meta = '素材已丢失'
     }
+    const baseStyle = enabled ? S.overviewItemOn : S.overviewItem
     return h('button', {
       type: 'button',
       key: surface.key,
-      style: enabled ? S.overviewItemOn : S.overviewItem,
+      'aria-expanded': isOpen,
+      style: isOpen ? { ...baseStyle, borderColor: C.accent } : baseStyle,
       'data-overview': surface.key,
       onClick: function () {
         if (typeof props.onSelectSurface === 'function') props.onSelectSurface(surface.key)
@@ -2106,6 +2147,9 @@ function AppearancePanel() {
   const poolOpenState = React.useState(false)
   const poolOpen = poolOpenState[0]
   const setPoolOpen = poolOpenState[1]
+  const poolSurfaceState = React.useState('boot')
+  const poolSurface = poolSurfaceState[0]
+  const setPoolSurface = poolSurfaceState[1]
   const draftState = React.useState([])
   const draft = draftState[0]
   const setDraft = draftState[1]
@@ -2231,10 +2275,9 @@ function AppearancePanel() {
   }
 
   const selectSurface = function (key) {
-    setGroups(function (previous) {
-      return Object.assign({}, previous, { [key]: true })
-    })
-    if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+    const nextOpen = !(groups[key] === true)
+    setGroups(Object.assign({}, groups, { [key]: nextOpen }))
+    if (nextOpen === true && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
       const target = document.querySelector('[data-surface="' + key + '"]')
       if (target !== null && target !== undefined && typeof target.scrollIntoView === 'function') {
         target.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
@@ -2248,8 +2291,10 @@ function AppearancePanel() {
   // material imported since the panel loaded must be in the list the user is
   // looking at. The draft starts from what is STORED, so cancelling really
   // cancels.
-  const openPool = function () {
-    setDraft(poolIds(config))
+  const openPool = function (key) {
+    const targetSurface = typeof key === 'string' && key !== '' ? key : 'boot'
+    setPoolSurface(targetSurface)
+    setDraft(poolIds(config, targetSurface))
     setPoolOpen(true)
     readCatalog(setCatalog, setError)()
   }
@@ -2258,7 +2303,7 @@ function AppearancePanel() {
     setPoolOpen(false)
     // The draft is dropped on the way out: the stored value is the truth
     // again, and a half-ticked selection must not survive a cancel.
-    setDraft(poolIds(config))
+    setDraft(poolIds(config, poolSurface))
   }
 
   // ★ THE DRAFT IS UPDATED FROM THE PREVIOUS VALUE, NOT FROM THIS RENDER'S
@@ -2286,7 +2331,7 @@ function AppearancePanel() {
   const confirmPool = function () {
     const ids = Array.isArray(draft) ? draft.slice() : []
     setPoolOpen(false)
-    setOption('boot', 'pool', ids)
+    setOption(poolSurface, 'pool', ids)
   }
 
   // ★ OPENING THE MATERIAL PICKER.
@@ -2546,14 +2591,14 @@ function AppearancePanel() {
       }
       if (poolOpen) {
         setPoolOpen(false)
-        setDraft(poolIds(config))
+        setDraft(poolIds(config, poolSurface))
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return function () {
       if (typeof window.removeEventListener === 'function') window.removeEventListener('keydown', onKeyDown)
     }
-  }, [poolOpen, mediaOpen, deleteRequest, config])
+  }, [poolOpen, poolSurface, mediaOpen, deleteRequest, config])
 
   return h('div', { style: S.panel, 'data-appearance-card': 'true' },
     // ★ THE CARD. One surface, the head on top of it, everything else nested
@@ -2597,6 +2642,7 @@ function AppearancePanel() {
             surfaces: SURFACES,
             config: config,
             entries: entries,
+            groups: groups,
             onSelectSurface: selectSurface,
           }),
           SURFACES.map(function (surface) {
@@ -2617,6 +2663,7 @@ function AppearancePanel() {
         : null),
     poolOpen
       ? PoolDialog({
+        surface: poolSurface,
         entries: entries,
         draft: draft,
         onToggle: togglePoolItem,

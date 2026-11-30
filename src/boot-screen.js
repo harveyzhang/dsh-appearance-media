@@ -1334,16 +1334,20 @@
    *   last frame; every other exit passes nothing and gets the configured
    *   fade.
    */
+  var USER_SKIP_MAX_FADE_MS = 400
+
   function beginHandover(reason, requestedSpan) {
     if (released === true) return
     released = true
     lastResult = reason
     // ★ THE TAIL DISSOLVE TAKES EXACTLY THE TIME THE MATERIAL HAS LEFT, and
     // it is clamped to the configured fade: a dissolve longer than the fade
-    // would hold the user on a decorative screen.
+    // would hold the user on a decorative screen. User skip caps fade to 400ms
+    // so clicking to enter feels responsive.
+    var baseSpan = reason === 'user' ? Math.min(fadeMs(), USER_SKIP_MAX_FADE_MS) : fadeMs()
     var span = typeof requestedSpan === 'number' && requestedSpan > 0
       ? Math.max(Math.min(requestedSpan, fadeMs()), 120)
-      : fadeMs()
+      : baseSpan
     if (layerElement !== null) {
       try {
         layerElement.style.transitionDuration = (span / 1000) + 's'

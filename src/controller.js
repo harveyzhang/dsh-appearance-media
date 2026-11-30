@@ -872,7 +872,8 @@
     // ★ THE OTHER SLOTS KEEP THEIR MARK AND COME BACK LATER.
     delete displaced[slot]
     restoring = true
-    resolveEntryFor(slot, state.slots[slot].mediaId).then(function (entry) {
+    var targetId = state.slots[slot].mediaId || (slotEntries[slot] && slotEntries[slot].id) || null
+    resolveEntryFor(slot, targetId).then(function (entry) {
       restoring = false
       if (entry === undefined || entry === null) return
       if (current !== null) return

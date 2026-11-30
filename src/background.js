@@ -228,6 +228,18 @@
   /** Monotonic token cancelling stale async catalog resolutions. */
   var lastRefreshToken = 0
 
+  /** Last applied background source mode ('media' | 'pool'). */
+  var lastSourceMode = 'media'
+
+  /** Canonical signature of the last applied background pool list. */
+  var lastPoolKey = ''
+
+  /** Auto-rotation timer id for background pool mode, or null. */
+  var rotateTimer = null
+
+  /** Interval in ms currently armed on rotateTimer. */
+  var lastRotateMs = 0
+
   /**
    * The CSS that makes the host's surfaces transparent.
    *
@@ -322,8 +334,8 @@
   function layerCss() {
     return [
       '.dsham-bg-layer{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;}',
-      '.dsham-bg-layer .dsham-media{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}',
-      '.dsham-bg-mask{position:absolute;inset:0;background:#fff;opacity:0;}',
+      '.dsham-bg-layer .dsham-media{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;}',
+      '.dsham-bg-mask{position:absolute;inset:0;z-index:1;pointer-events:none;background:#fff;opacity:0;transition:opacity .2s ease;}',
       'body[data-ds-dark-theme] .dsham-bg-mask{background:#000;}',
     ].join('\n')
   }
@@ -772,6 +784,7 @@
     // middle of this one.
     if (releasing === true) return
     releasing = true
+    clearRotateTimer()
     try {
       // ① the media: pause → clear the source → unbind its listeners.
       //    ★ `displaced` says whether this is a hand-over to somebody else
@@ -1008,6 +1021,14 @@
       return
     }
     var changed = Array.isArray(payload.changed) ? payload.changed : []
+    // ★ INSTANT HAND-OVER AFTER BOOT / SCREENSAVER. Another slot left the
+    // stage (`stage === null`), background is enabled and has no layer yet ->
+    // mount immediately instead of waiting for the 1000ms poll tick.
+    if (stage === null && enabled === true && layerElement === null
+      && changed.length > 0 && changed.indexOf(SLOT) === -1) {
+      refresh()
+      return
+    }
     if (changed.indexOf(SLOT) === -1 && payload.optionsChanged !== true) return
     refresh()
   }
@@ -1060,6 +1081,7 @@
    */
   function onVisibilityChange() {
     if (pageIsHidden()) {
+      clearRotateTimer()
       // ★ HIDDEN MEANS PAUSED, NOT RELEASED. Releasing would mean streaming
       // and decoding the background again when the user comes back.
       if (pauseWhenHidden(lastOptions) === true) {
@@ -1076,6 +1098,106 @@
     }
     ensureRunning()
     refresh()
+  }
+
+  /**
+   * Read the background's source mode ('media' | 'pool').
+   * @param group - the background options object.
+   * @returns {'media'|'pool'} the source mode.
+   */
+  function backgroundSource(group) {
+    return group !== undefined && group !== null && group.source === 'pool' ? 'pool' : 'media'
+  }
+
+  /**
+   * Read the background's narrowed pool ids.
+   * @param group - the background options object.
+   * @returns {string[]} list of non-empty string ids.
+   */
+  function backgroundPool(group) {
+    if (group === undefined || group === null || !Array.isArray(group.pool)) return []
+    var out = []
+    for (var i = 0; i < group.pool.length; i += 1) {
+      var id = group.pool[i]
+      if (typeof id === 'string' && id !== '') out.push(id)
+    }
+    return out
+  }
+
+  /**
+   * Read the background's auto-rotation interval in ms (0 = disabled).
+   * @param group - the background options object.
+   * @returns {number} interval in milliseconds.
+   */
+  function backgroundRotateMs(group) {
+    if (group === undefined || group === null) return 0
+    var value = group.rotateMs
+    return typeof value === 'number' && isFinite(value) && value > 0 ? value : 0
+  }
+
+  /**
+   * Clear any pending background rotation timer.
+   */
+  function clearRotateTimer() {
+    if (rotateTimer !== null && typeof globalThis.clearTimeout === 'function') {
+      globalThis.clearTimeout(rotateTimer)
+    }
+    rotateTimer = null
+    lastRotateMs = 0
+  }
+
+  /**
+   * Arm or disarm the periodic background rotation timer.
+   * @param sourceMode - current source mode.
+   * @param rotateMs - configured rotation interval in ms.
+   */
+  function syncRotateTimer(sourceMode, rotateMs) {
+    if (sourceMode !== 'pool' || rotateMs <= 0 || pageIsHidden() || yielding === true) {
+      clearRotateTimer()
+      return
+    }
+    if (rotateTimer !== null && lastRotateMs === rotateMs) return
+    clearRotateTimer()
+    if (typeof globalThis.setTimeout !== 'function') return
+    lastRotateMs = rotateMs
+    rotateTimer = globalThis.setTimeout(function () {
+      rotateTimer = null
+      lastRotateMs = 0
+      next()
+    }, rotateMs)
+  }
+
+  /**
+   * Pick one random entry from the pool, avoiding `avoidId` when possible.
+   * @param entries - catalog entries.
+   * @param poolList - narrowed pool ids (empty means entire catalog).
+   * @param avoidId - currently playing id to avoid when multiple choices exist.
+   * @returns {object|null} chosen entry or null.
+   */
+  function pickPoolEntry(entries, poolList, avoidId) {
+    if (!Array.isArray(entries) || entries.length === 0) return null
+    var allow = null
+    if (Array.isArray(poolList) && poolList.length > 0) {
+      allow = Object.create(null)
+      for (var i = 0; i < poolList.length; i += 1) allow[poolList[i]] = true
+    }
+    var candidates = []
+    for (var j = 0; j < entries.length; j += 1) {
+      var item = entries[j]
+      if (item === undefined || item === null || typeof item.id !== 'string' || item.id === '') continue
+      if (allow !== null && allow[item.id] !== true) continue
+      candidates.push(item)
+    }
+    if (candidates.length === 0) return null
+    if (candidates.length > 1 && typeof avoidId === 'string' && avoidId !== '') {
+      var filtered = []
+      for (var k = 0; k < candidates.length; k += 1) {
+        if (candidates[k].id !== avoidId) filtered.push(candidates[k])
+      }
+      if (filtered.length > 0) candidates = filtered
+    }
+    var pick = Math.floor(Math.random() * candidates.length)
+    return candidates[pick]
   }
 
   /**
@@ -1242,6 +1364,9 @@
   function refresh() {
     if (busy === true) return Promise.resolve(null)
     busy = true
+    var prefetchedCatalog = lastRevision === -1
+      ? readCatalog().catch(function () { return null })
+      : null
     return readSlots().then(function (payload) {
       var config = payload.config
       var slots = config.slots !== undefined && config.slots !== null ? config.slots : {}
@@ -1276,8 +1401,16 @@
       var enabled = slot.enabled === true
       var mediaId = typeof slot.mediaId === 'string' && slot.mediaId !== '' ? slot.mediaId : null
       var revision = typeof slot.revision === 'number' ? slot.revision : -1
+      var sourceMode = backgroundSource(backgroundOptions)
+      var poolList = backgroundPool(backgroundOptions)
+      var rotateMs = backgroundRotateMs(backgroundOptions)
+      var poolKey = sourceMode === 'pool' ? poolList.slice().sort().join(',') : ''
+      var poolChanged = sourceMode !== lastSourceMode || (sourceMode === 'pool' && poolKey !== lastPoolKey)
 
-      if (enabled !== true || mediaId === null) {
+      if (enabled !== true || (sourceMode !== 'pool' && mediaId === null)) {
+        clearRotateTimer()
+        lastSourceMode = sourceMode
+        lastPoolKey = poolKey
         if (layerElement !== null || mediaElement !== null) releaseBackground(false)
         return null
       }
@@ -1292,46 +1425,51 @@
       // is free again — one hand-over, and the surfaces never have to know
       // about each other.
       var stage = null
+      var snapshot = null
       var controller = arbitrationPoint()
       if (controller !== null && typeof controller.state === 'function') {
         try {
-          var snapshot = controller.state()
+          snapshot = controller.state()
           stage = snapshot !== undefined && snapshot !== null ? snapshot.slot : null
         } catch (error) {
           stage = null
-        }
-      }
-      if (stage !== null && stage !== undefined && stage !== SLOT) return null
-
-      // ★ ALREADY ON THE STAGE ⇒ NOTHING TO DO.
-      //
-      // The arbitration point may have applied this material itself — that
-      // is how a pushed-off slot comes back. Applying it a second time
-      // would take the video down and start it over.
-      if (stage === SLOT && controller !== null && typeof controller.state === 'function') {
-        var snapshot = null
-        try {
-          snapshot = controller.state()
-        } catch (error) {
           snapshot = null
         }
-        if (snapshot !== undefined && snapshot !== null
-          && snapshot.playing === true && snapshot.mediaId === mediaId) {
+      }
+      if (stage !== null && stage !== undefined && stage !== SLOT) {
+        clearRotateTimer()
+        return null
+      }
+
+      // ★ ALREADY ON THE STAGE ⇒ NOTHING TO DO (unless pool settings changed).
+      if (stage === SLOT && snapshot !== null && snapshot.playing === true) {
+        if (sourceMode === 'media' && snapshot.mediaId === mediaId) {
+          clearRotateTimer()
           lastRevision = revision
+          lastSourceMode = 'media'
+          lastPoolKey = ''
+          return null
+        }
+        if (sourceMode === 'pool' && !poolChanged) {
+          lastRevision = revision
+          syncRotateTimer(sourceMode, rotateMs)
           return null
         }
       }
 
+      if (sourceMode === 'pool') syncRotateTimer(sourceMode, rotateMs)
+      else clearRotateTimer()
+
       // ★ THE MATERIAL IS APPLIED WHEN THE SETTING MOVED.
-      //
-      // A release from the outside — the arbitration point, or another
-      // surface that took the stage — is respected until the user changes the
-      // setting. Re-applying right away would put the background back under
-      // the surface that just took over, and would undo the teardown.
-      if (revision === lastRevision) return null
+      if (!poolChanged && revision === lastRevision) {
+        if (sourceMode !== 'pool' || lastMediaId !== null) return null
+      }
 
       var token = (lastRefreshToken = lastRefreshToken + 1)
-      return readCatalog().then(function (catalog) {
+      var catalogPromise = prefetchedCatalog !== null
+        ? prefetchedCatalog.then(function (pre) { return pre !== null ? pre : readCatalog() })
+        : readCatalog()
+      return catalogPromise.then(function (catalog) {
         if (token !== lastRefreshToken) return null
         if (yielding === true || pageIsHidden() || anotherWallpaperIsOnStage()) return null
         var liveStage = null
@@ -1349,20 +1487,19 @@
         if (liveSnapshot && liveSnapshot.slots && liveSnapshot.slots[SLOT]
           && liveSnapshot.slots[SLOT].enabled === false) return null
         var entries = catalog.entries
-        var entry = findEntry(entries, mediaId)
+        var entry = sourceMode === 'pool'
+          ? pickPoolEntry(entries, poolList, lastMediaId)
+          : findEntry(entries, mediaId)
         if (entry === null) {
-          // ★ THE MATERIAL CANNOT BE RESOLVED ⇒ THAT IS A FAILURE, NOT A
-          // "SKIP". The caller has to be able to tell "nothing to do" from
-          // "it failed and the old one stayed".
-          //
-          // ★ AND THE OLD MATERIAL STAYS. A failed switch must not take the
-          // background off the screen.
           lastResult = 'failed-kept-previous'
           return lastResult
         }
-        lastMediaId = mediaId
+        lastMediaId = entry.id
         lastRevision = revision
+        lastSourceMode = sourceMode
+        lastPoolKey = poolKey
         applyEntry(entry)
+        if (sourceMode === 'pool') syncRotateTimer(sourceMode, rotateMs)
         return lastResult
       })
     }).catch(function (error) {
@@ -1373,6 +1510,57 @@
     }).then(function (result) {
       busy = false
       return result
+    })
+  }
+
+  /**
+   * Immediately switch to another clip from the active background pool.
+   * @returns a promise for the apply result, or null when inactive/unavailable.
+   */
+  function next() {
+    if (yielding === true || pageIsHidden() || anotherWallpaperIsOnStage()) return Promise.resolve(null)
+    return readSlots().then(function (payload) {
+      var config = payload.config
+      var slots = config.slots !== undefined && config.slots !== null ? config.slots : {}
+      var group = slots[SLOT]
+      var slot = group !== undefined && group !== null && typeof group === 'object' ? group : {}
+      if (slot.enabled !== true) return null
+      var options = config.options !== undefined && config.options !== null ? config.options : {}
+      var backgroundOptions = options[SLOT]
+      var sourceMode = backgroundSource(backgroundOptions)
+      var poolList = backgroundPool(backgroundOptions)
+      var rotateMs = backgroundRotateMs(backgroundOptions)
+      var poolKey = sourceMode === 'pool' ? poolList.slice().sort().join(',') : ''
+      if (sourceMode !== 'pool') return null
+      var stage = null
+      var controller = arbitrationPoint()
+      if (controller !== null && typeof controller.state === 'function') {
+        try {
+          var snap = controller.state()
+          stage = snap !== undefined && snap !== null ? snap.slot : null
+        } catch (error) {
+          stage = null
+        }
+      }
+      if (stage !== null && stage !== undefined && stage !== SLOT) return null
+      applyOptions(backgroundOptions)
+      var token = (lastRefreshToken = lastRefreshToken + 1)
+      return readCatalog().then(function (catalog) {
+        if (token !== lastRefreshToken) return null
+        if (yielding === true || pageIsHidden() || anotherWallpaperIsOnStage()) return null
+        var entry = pickPoolEntry(catalog.entries, poolList, lastMediaId)
+        if (entry === null) return null
+        lastMediaId = entry.id
+        lastRevision = typeof slot.revision === 'number' ? slot.revision : lastRevision
+        lastSourceMode = 'pool'
+        lastPoolKey = poolKey
+        applyEntry(entry)
+        clearRotateTimer()
+        syncRotateTimer('pool', rotateMs)
+        return lastResult
+      })
+    }).catch(function () {
+      return null
     })
   }
 
@@ -1413,6 +1601,7 @@
     available: arbitrationPoint() !== null,
     state: state,
     refresh: refresh,
+    next: next,
     // ★ THE SAME PATH THE SURFACE ITSELF USES: the arbitration point does
     // the mounting, and the layer's host is registered for this slot ⇒ the
     // material lands inside the layer.

@@ -478,7 +478,7 @@ async function runHostChecks(stage, dataDir) {
       typeof pooledId === 'string' && pooledId !== '' && pooledId !== clipId,
       String(pooledId))
     if (typeof pooledId === 'string' && pooledId !== '') {
-      await storeModule.writeConfig(dataDir, { options: { boot: { pool: [pooledId] } } })
+      await storeModule.writeConfig(dataDir, { options: { boot: { pool: [pooledId] }, background: { pool: [pooledId] } } })
       const answer = await drive(mediaRoute, {
         method: 'DELETE',
         url: MEDIA_PATH + '/' + pooledId,
@@ -489,13 +489,18 @@ async function runHostChecks(stage, dataDir) {
       } catch {
         payload = null
       }
-      const pool = readConfig().config?.options?.boot?.pool
+      const cfg = readConfig().config
+      const pool = cfg?.options?.boot?.pool
+      const bgPool = cfg?.options?.background?.pool
       record('H19 the delete takes the material out of the boot pool',
         answer.status === 200 && Array.isArray(pool) && pool.indexOf(pooledId) === -1,
         'pool=' + JSON.stringify(pool) + ' status=' + String(answer.status))
       record('H20 the answer says the pool changed',
         payload?.poolUpdated === true,
         JSON.stringify(payload?.poolUpdated))
+      record('H20b the delete also removes the material from the background pool',
+        Array.isArray(bgPool) && bgPool.indexOf(pooledId) === -1,
+        'bgPool=' + JSON.stringify(bgPool))
     }
   }
 

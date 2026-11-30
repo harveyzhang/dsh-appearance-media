@@ -2165,6 +2165,25 @@ try {
       'displace=' + JSON.stringify(displaceCalls) + ' yielded=' + String(run.boot.state().yielded))
   }
 
+  {
+    // ★ #57 clicking to skip caps dissolve span to <= 0.4s even with 4s fadeMs
+    const run = runSandbox({
+      payload: bootPayload('up-boot', { fadeMs: 4000, enterMode: 'click' }),
+      catalog: { entries: [entry('up-boot')] },
+    })
+    await tick()
+    await run.clock.advance(10)
+    await tick()
+    await tick()
+    const layer = run.layers()[0]
+    if (layer !== undefined) layer.dispatch('pointerdown')
+    await tick()
+    const duration = layer === undefined ? '' : String(layer.style.transitionDuration || '')
+    record('#57 clicking to skip boot caps transitionDuration to <= 0.4s',
+      duration === '0.4s',
+      'transitionDuration=' + duration)
+  }
+
   /* ---- the notes ------------------------------------------------------ */
 
   notes.push('the boot surface, the adapters and the arbitration point are evaluated as text in a node:vm context with a fake DOM and a fake clock')
