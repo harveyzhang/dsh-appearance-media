@@ -1180,6 +1180,17 @@ try {
         && bgSourcePut.payload?.config?.options?.background?.rotateMs === 300000
         && bgBadPut.answer.status === 400,
       'before=' + JSON.stringify(bgBefore) + ' badStatus=' + String(bgBadPut.answer.status))
+
+    // ★ #46 background.blur carries default 0, accepts 12, refuses >24.
+    expectedRevision += 1
+    const bgBlurPut = await putSlots({ options: { background: { blur: 12 } } })
+    const bgBlurBad = await putSlots({ options: { background: { blur: 99 } } })
+    record('#46 background.blur carries default 0, accepts 0..24, and refuses out-of-range values',
+      bgBefore.blur === 0
+        && bgBlurPut.answer.status === 200
+        && bgBlurPut.payload?.config?.options?.background?.blur === 12
+        && bgBlurBad.answer.status === 400,
+      'beforeBlur=' + String(bgBefore.blur) + ' badStatus=' + String(bgBlurBad.answer.status))
   }
 
   if (typeof cleanup === 'function') cleanup()

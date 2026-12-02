@@ -473,10 +473,17 @@ function createFakeDom(options = {}) {
   /**
    * The head. The style element lives there.
    */
+  const headProps = {}
   const head = {
     tagName: 'HEAD',
     children: [],
     parentNode: null,
+    style: {
+      properties: headProps,
+      setProperty(k, v) { headProps[String(k)] = String(v) },
+      removeProperty(k) { delete headProps[String(k)] },
+      getPropertyValue(k) { return headProps[String(k)] || '' },
+    },
     appendChild(child) {
       act('head.appendChild:' + child.tagName)
       head.children.push(child)
@@ -2037,6 +2044,35 @@ try {
         && activeTimer !== undefined
         && afterRotateId !== afterNextId && (afterRotateId === 'bg-1' || afterRotateId === 'bg-2'),
       'first=' + firstId + ' next=' + afterNextId + ' rotated=' + afterRotateId)
+  }
+
+  {
+    // #41 background.blur updates --dsham-bg-blur and --dsham-bg-scale custom properties cleanly
+    const run = runSandbox({
+      payload: slotsPayload({
+        slots: { background: { enabled: true, mediaId: 'up-bg', revision: 2 } },
+        options: { background: { blur: 10 } },
+      }),
+    })
+    await tick()
+    await tick()
+    const propsMap = run.dom.document.documentElement.style.properties
+    const blur10 = propsMap['--dsham-bg-blur']
+    const scale10 = propsMap['--dsham-bg-scale']
+    run.setPayload(slotsPayload({
+      slots: { background: { enabled: true, mediaId: 'up-bg', revision: 2 } },
+      options: { background: { blur: 0 } },
+    }))
+    await run.background.refresh()
+    await tick()
+    const blur0 = propsMap['--dsham-bg-blur']
+    const scale0 = propsMap['--dsham-bg-scale']
+    const css = String(run.styles()[0]?.textContent || '')
+    record('#41 background.blur sets CSS filter and compensation scale and resets cleanly at 0',
+      css.includes('filter:var(--dsham-bg-blur,none)') && css.includes('transform:var(--dsham-bg-scale,none)')
+        && blur10 === 'blur(10px)' && scale10 === 'scale(1.040)'
+        && blur0 === 'none' && scale0 === 'none',
+      'blur10=' + blur10 + ' scale10=' + scale10 + ' blur0=' + blur0)
   }
 
 } catch (error) {

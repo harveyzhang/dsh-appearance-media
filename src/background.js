@@ -334,7 +334,7 @@
   function layerCss() {
     return [
       '.dsham-bg-layer{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;}',
-      '.dsham-bg-layer .dsham-media{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;}',
+      '.dsham-bg-layer .dsham-media{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;filter:var(--dsham-bg-blur,none);transform:var(--dsham-bg-scale,none);transition:filter .2s ease,transform .2s ease;}',
       '.dsham-bg-mask{position:absolute;inset:0;z-index:1;pointer-events:none;background:#fff;opacity:0;transition:opacity .2s ease;}',
       'body[data-ds-dark-theme] .dsham-bg-mask{background:#000;}',
     ].join('\n')
@@ -765,6 +765,17 @@
     // there, the theme aliases are overridden; while the media is on the
     // stage, they have to be.
     removeBackgroundMarker()
+    var doc = globalThis.document
+    var root = doc !== undefined && doc !== null ? doc.documentElement : null
+    if (root !== undefined && root !== null && typeof root.style === 'object' && root.style !== null
+      && typeof root.style.removeProperty === 'function') {
+      try {
+        root.style.removeProperty('--dsham-bg-blur')
+        root.style.removeProperty('--dsham-bg-scale')
+      } catch (error) {
+        /* custom property cleanup is best effort */
+      }
+    }
     layerElement = null
     maskElement = null
     styleElement = null
@@ -1317,11 +1328,17 @@
     var panel = typeof options.panel === 'number' && isFinite(options.panel) ? options.panel : 0.78
     if (panel < 0.3) panel = 0.3
     if (panel > 1) panel = 1
+    var blur = typeof options.blur === 'number' && isFinite(options.blur) ? options.blur : 0
+    if (blur < 0) blur = 0
+    if (blur > 24) blur = 24
     var doc = globalThis.document
     var root = doc !== undefined && doc !== null ? doc.documentElement : null
-    if (root !== undefined && root !== null && typeof root.style === 'object' && root.style !== null) {
+    if (root !== undefined && root !== null && typeof root.style === 'object' && root.style !== null
+      && typeof root.style.setProperty === 'function') {
       try {
         root.style.setProperty('--dsham-l-surface', String(panel))
+        root.style.setProperty('--dsham-bg-blur', blur > 0 ? ('blur(' + String(blur) + 'px)') : 'none')
+        root.style.setProperty('--dsham-bg-scale', blur > 0 ? ('scale(' + (1 + blur * 0.004).toFixed(3) + ')') : 'none')
       } catch (error) {
         /* the custom properties are best effort */
       }

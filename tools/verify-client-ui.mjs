@@ -1759,6 +1759,31 @@ async function runChecks(clientPath) {
     'pool=' + (bgPoolOpen !== null) + ' next=' + (bgNextBtn !== null)
       + ' rotate=' + (bgRotateOption !== null) + ' hidden=' + bgMediaRowHidden)
 
+  // #78 background renders blur slider instead of redundant surface slider + legacy surface reset
+  const blurSlider = bgGroupBefore === null ? null : findByAttr(bgGroupBefore, 'data-slider', '背景模糊度（px）')
+  const surfaceOptionGone = bgGroupBefore === null || findByAttr(bgGroupBefore, 'data-option', 'surface') === null
+  const savedSurface = app.state.config.options.background.surface
+  app.state.config.options.background.surface = 0
+  const zeroSurfaceTree = app.render('page')
+  const legacyGoneAtZero = findByAttr(zeroSurfaceTree, 'data-bg-clear-surface', 'true') === null
+  app.state.config.options.background.surface = 0.25
+  const legacyShownTree = app.render('page')
+  const legacyBtn = findByAttr(legacyShownTree, 'data-bg-clear-surface', 'true')
+  const writesBeforeClearSurface = app.state.writes.length
+  clickIfPresent(legacyBtn)
+  await app.settle()
+  const clearSurfaceWrites = app.state.writes.slice(writesBeforeClearSurface)
+  const afterClearSurfaceTree = app.render('page')
+  const legacyHiddenAfterClear = findByAttr(afterClearSurfaceTree, 'data-bg-clear-surface', 'true') === null
+  app.state.config.options.background.surface = savedSurface
+  record('#78 background uses blur slider instead of surface slider and offers legacy clear-surface reset',
+    blurSlider !== null && surfaceOptionGone === true && legacyGoneAtZero === true
+      && legacyBtn !== null && clearSurfaceWrites.length === 1
+      && clearSurfaceWrites[0].body?.options?.background?.surface === 0
+      && legacyHiddenAfterClear === true,
+    'blur=' + (blurSlider !== null) + ' surfaceGone=' + surfaceOptionGone
+      + ' zeroGone=' + legacyGoneAtZero + ' legacyBtn=' + (legacyBtn !== null) + ' cleared=' + legacyHiddenAfterClear)
+
   // #75 clear-slot radio + inline upload button + selected-row highlight in MediaPickerDialog
   clickIfPresent(findByAttr(app.render('page'), 'data-media-row', 'background'))
   await app.settle()
@@ -2182,6 +2207,16 @@ const CONTROLS = [
     label: 'selected material row in picker drops its accent highlight',
     from: "      h('div', { style: isSelected ? { ...S.pickRow, backgroundColor: C.accentWash } : S.pickRow },",
     to: "      h('div', { style: S.pickRow },",
+  },
+  {
+    label: 'background replaces blur slider with redundant surface slider',
+    from: "      { field: 'blur', label: '背景模糊度（px）', kind: 'slider', min: 0, max: 24, step: 1, hint: '给背景加高斯虚化：0 为清晰原画，越大越柔和（与面板透明度互不重叠）' },",
+    to: "      { field: 'surface', label: '背景遮罩浓度', kind: 'slider', min: 0, max: 1, step: 0.05, hint: '冗余遮罩' },",
+  },
+  {
+    label: 'legacy surface reset button disappears even when surface > 0',
+    from: '  const hasLegacySurface = typeof legacySurface === \'number\' && legacySurface > 0',
+    to: '  const hasLegacySurface = false',
   },
 ]
 
